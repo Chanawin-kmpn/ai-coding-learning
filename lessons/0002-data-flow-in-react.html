@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2 — Data Flow in React</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+
+  <div class="lesson-meta">
+    <span class="lesson-num">Lesson 02</span>
+    <span class="lesson-tag">React</span>
+    <span class="lesson-tag">TanStack Query</span>
+    <span class="lesson-time">~25 min</span>
+  </div>
+
+  <h1>Data Flow in React</h1>
+  <p><strong>How does data move between components — and where does it come from?</strong></p>
+  <p style="color:var(--muted); font-size:0.9rem;">
+    This lesson uses a real file from spcs-web:
+    <code>apps/spcs-web/src/routes/_auth/admin/users/index.tsx</code>.
+    Every pattern here exists in that file. After this lesson, you will be able to read it and understand why each piece is where it is.
+  </p>
+
+  <!-- ============================================================ -->
+  <h2>The Two Rules of React Data Flow</h2>
+
+  <p>React has one strict rule about how data moves:</p>
+
+  <div class="callout">
+    <strong>Rule 1 — Data flows DOWN</strong> (parent → child via <em>props</em>)<br>
+    <strong>Rule 2 — Events flow UP</strong> (child → parent via <em>callback functions</em>)
+  </div>
+
+  <p>That's it. There is no other built-in mechanism. Everything else (TanStack Query, context, etc.) is built on top of these two rules.</p>
+
+  <p>Think of it like a waterfall. Water only flows downward. If something at the bottom needs to tell the top something happened, it shouts upward (a callback). The top decides what to do with that information.</p>
+
+  <!-- ============================================================ -->
+  <h2>Rule 1: Props Flow Down</h2>
+
+  <p>A <strong>prop</strong> is data that a parent component passes to a child. The child can read the prop but <em>cannot change it</em>.</p>
+
+  <p>Here is the exact pattern from the users page. The <code>RouteComponent</code> fetches data, then passes it down to <code>UserInternalManagement</code>:</p>
+
+<pre><code>// RouteComponent — the parent
+function RouteComponent() {
+  const query = $reactQuery.useQuery('get', '/admin/users')
+  //            ↑ fetches data from the API (more on this below)
+
+  if (query.isPending) return &lt;Spinner /&gt;
+
+  return (
+    &lt;UserInternalManagement
+      data={query.data.data}         // ← passing data DOWN as a prop
+      providers={providerQuery.data.data}  // ← another prop
+    /&gt;
+  )
+}
+
+// UserInternalManagement — the child
+function UserInternalManagement(props: {
+  data: UserInternalsData     // ← receives the prop
+  providers: ProviderOption[]
+}) {
+  // props.data is now available here, read-only
+}</code></pre>
+
+  <p>Key insight: <code>UserInternalManagement</code> does <em>not</em> fetch data itself. The parent fetches, the child displays. This makes the child simpler and reusable.</p>
+
+  <div class="callout tip">
+    <strong>TypeScript connection:</strong> The <code>props: { data: UserInternalsData, providers: ProviderOption[] }</code> part is a TypeScript <em>type annotation</em>. It tells you exactly what shape the props must be. If the parent passes the wrong shape, TypeScript will show a red underline before you even run the code.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Rule 2: Events Flow Up (Callbacks)</h2>
+
+  <p>When a child component needs to tell the parent that something happened (a button was clicked, a row was selected), it calls a <strong>callback function</strong> that was passed down as a prop.</p>
+
+  <p>Here is the exact pattern from the users page. <code>UserRoleManagementTable</code> is a child. It doesn't know what to do when a row is clicked — it just calls the callback and lets the parent decide:</p>
+
+<pre><code>// UsersTabContent — the parent
+function UsersTabContent(props) {
+  const [selectedUserInternalId, setSelectedUserInternalId] = useState(null)
+  //    ↑ local state: which user detail panel is open
+
+  return (
+    &lt;UserRoleManagementTable
+      data={rows}
+      onOpenDetail={setSelectedUserInternalId}  // ← passing a function DOWN
+      onDeactivate={(row) =&gt; setDeleteTarget({ mode: 'deactivate', ...row })}
+    /&gt;
+  )
+}
+
+// UserRoleManagementTable — the child
+// When someone clicks "open detail" on a row, it just calls the callback:
+//   props.onOpenDetail(userId)
+// It has no idea what that does. The parent decides.</code></pre>
+
+  <div class="callout">
+    <strong>Pattern to memorise:</strong>
+    <br>Parent owns state → child receives it as a prop → child reports changes back via callback → parent updates state → React re-renders child with new props.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Two Types of State</h2>
+
+  <p>Once you understand props and callbacks, the next question is: <em>where does state live?</em> There are two completely different kinds:</p>
+
+  <table class="self-assess">
+    <thead>
+      <tr><th>Type</th><th>What it is</th><th>Tool</th><th>Example in this file</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Local / UI state</strong></td>
+        <td>State that only matters inside the component. No network involved.</td>
+        <td><code>useState</code></td>
+        <td>Which user detail panel is open, which delete dialog is showing</td>
+      </tr>
+      <tr>
+        <td><strong>Server state</strong></td>
+        <td>Data that lives in the database. Must be fetched and kept in sync.</td>
+        <td>TanStack Query (<code>useQuery</code> / <code>useMutation</code>)</td>
+        <td>The list of users, the list of providers</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>A very common mistake is using <code>useState</code> for server state — storing fetched data in a local variable. This causes bugs because that variable gets out of sync with the real data. TanStack Query exists to solve this.</p>
+
+  <!-- ============================================================ -->
+  <h2>TanStack Query: Reading Data (<code>useQuery</code>)</h2>
+
+  <p><code>useQuery</code> fetches data from the API and handles loading/error states automatically. In spcs-web, the custom wrapper is <code>$reactQuery.useQuery</code>:</p>
+
+<pre><code>const query = $reactQuery.useQuery('get', '/admin/users')
+//                                  ↑       ↑
+//                                method   API path
+
+// Three states you must handle:
+if (query.isPending) return &lt;Spinner /&gt;         // still loading
+if (query.isError)   return &lt;p&gt;Something failed&lt;/p&gt;  // request failed
+// otherwise: query.data.data has the result</code></pre>
+
+  <p>The pattern is always the same: check <code>isPending</code>, check <code>isError</code>, then use the data. TanStack Query automatically refetches when the user returns to the tab, retries on failure, and caches the result so the page feels instant on second load.</p>
+
+  <!-- ============================================================ -->
+  <h2>TanStack Query: Changing Data (<code>useMutation</code>)</h2>
+
+  <p>When you need to <em>change</em> data (create, update, delete), use <code>useMutation</code>. Here is a real mutation from the file:</p>
+
+<pre><code>const inviteMutation = $reactQuery.useMutation(
+  'post',
+  '/admin/users/invitation',
+  {
+    onMutate: () =&gt; ({
+      toastId: toast.loading('กำลังเพิ่มผู้ใช้งาน...')  // show spinner toast
+    }),
+    onSuccess: async (_result, _variables, context) =&gt; {
+      toast.success('เพิ่มผู้ใช้งานสำเร็จ', { id: context.toastId })
+      await invalidateUserInternals()  // ← re-fetch the user list
+    },
+    onError: (error, _variables, context) =&gt; {
+      toast.error(error.error?.message || 'เพิ่มผู้ใช้งานไม่สำเร็จ', ...)
+    },
+  }
+)
+
+// To trigger it:
+await inviteMutation.mutateAsync({ body: { email, roleSlugs: [] } })</code></pre>
+
+  <p>The key line is <code>await invalidateUserInternals()</code>. After the mutation succeeds, TanStack Query throws away its cached user list and re-fetches. This is how the UI stays in sync with the database — not by updating local state manually, but by re-fetching the source of truth.</p>
+
+  <div class="callout tip">
+    <strong>Mental model for mutations:</strong>
+    Send change to API → API updates database → invalidate the cache → TanStack Query re-fetches → UI updates automatically.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Full Picture: One File, All Patterns</h2>
+
+  <p>Now you can read the component tree in <code>users/index.tsx</code> and understand the whole structure:</p>
+
+<pre><code>RouteComponent
+  ├── useQuery (fetches users + providers from API)
+  ├── handles loading/error states
+  └── passes data DOWN to:
+      └── UserInternalManagement (props: data, providers)
+          └── UsersTabContent (props: data, providers)
+              ├── useState: selectedUserInternalId (which detail panel is open)
+              ├── useState: deleteTarget (which delete dialog is showing)
+              ├── useMutation: inviteMutation, deactivateMutation, ...
+              └── passes data DOWN + callbacks UP to:
+                  ├── UserRoleManagementTable
+                  │     (reports: onOpenDetail, onDeactivate, onReactivate…)
+                  ├── UserDetailSheet
+                  │     (open/close controlled by selectedUserInternalId)
+                  └── DeleteDialog
+                        (open/close controlled by deleteTarget)</code></pre>
+
+  <p>Everything follows the same pattern. No magic.</p>
+
+  <!-- ============================================================ -->
+  <h2>Quiz</h2>
+
+  <p>Five questions. Close your eyes and try to recall before clicking.</p>
+
+  <div class="quiz" id="quiz">
+
+    <div class="quiz-question">
+      <p>In <code>RouteComponent</code>, the fetched data is passed to <code>UserInternalManagement</code> as props. What is the purpose of this pattern — why not let <code>UserInternalManagement</code> fetch its own data?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="true">The child stays simple and reusable; the parent owns the data lifecycle</div>
+        <div class="quiz-option" data-correct="false">TypeScript forces parent components to own all API requests</div>
+        <div class="quiz-option" data-correct="false">TanStack Query only works in top-level route components</div>
+        <div class="quiz-option" data-correct="false">React blocks children from calling hooks inside them directly</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p><code>UserRoleManagementTable</code> receives <code>onOpenDetail={setSelectedUserInternalId}</code> as a prop. When a row is clicked, the table calls <code>props.onOpenDetail(userId)</code>. Which rule of React data flow does this illustrate?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Data flows down — the parent sends the user ID to the child</div>
+        <div class="quiz-option" data-correct="false">Server state flows up — TanStack Query bubbles data to the parent</div>
+        <div class="quiz-option" data-correct="true">Events flow up — the child reports what happened via a callback</div>
+        <div class="quiz-option" data-correct="false">Local state flows down — useState values are shared with children</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>What is the difference between <code>useState(null)</code> (used for <code>selectedUserInternalId</code>) and <code>$reactQuery.useQuery</code> (used for the user list)?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">useState is for strings; useQuery is for objects and arrays</div>
+        <div class="quiz-option" data-correct="true">useState is for local UI state; useQuery is for data from the server</div>
+        <div class="quiz-option" data-correct="false">useState is faster; useQuery is for data that changes infrequently</div>
+        <div class="quiz-option" data-correct="false">useState is used in children; useQuery is only used in parents</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>After <code>inviteMutation</code> succeeds, the code calls <code>await invalidateUserInternals()</code>. What does this do and why is it necessary?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">It clears the user's browser session so they must log in again</div>
+        <div class="quiz-option" data-correct="false">It tells TypeScript to re-check the types of the user data</div>
+        <div class="quiz-option" data-correct="false">It resets the useState variables back to their initial values</div>
+        <div class="quiz-option" data-correct="true">It discards the cached user list and re-fetches so the UI shows the new user</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>A developer adds a new drawer that opens when the user clicks "Edit Provider". Where should the <code>useState</code> for the open/close state live?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">In the drawer component itself, so it manages its own visibility</div>
+        <div class="quiz-option" data-correct="false">In <code>RouteComponent</code>, at the very top of the tree</div>
+        <div class="quiz-option" data-correct="true">In the closest parent that both the trigger button and the drawer belong to</div>
+        <div class="quiz-option" data-correct="false">In a separate file called a store, outside any component</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+  </div>
+
+  <div class="quiz-score" id="quiz-score"></div>
+
+  <!-- ============================================================ -->
+  <h2>What to Try in the Real Codebase</h2>
+
+  <p>Open <code>apps/spcs-web/src/routes/_auth/admin/users/index.tsx</code> in your editor. Try to answer these without scrolling up:</p>
+
+  <ol>
+    <li>Find every <code>useState</code> call in <code>UsersTabContent</code>. What local state does it track?</li>
+    <li>Find every <code>useMutation</code> call. For each one, what API endpoint does it call?</li>
+    <li>Find where <code>RolesTabContent</code> receives its data. Is it via a prop or does it fetch its own?</li>
+    <li>What happens to the UI if <code>query.isError</code> is true?</li>
+  </ol>
+
+  <div class="callout">
+    <strong>Primary source:</strong>
+    <a href="https://tanstack.com/query/latest/docs/framework/react/guides/queries" target="_blank">TanStack Query — Queries guide</a> — read the first three sections ("Query Basics", "Query Keys", "Query Functions"). This is the most important thing to understand about how data works in spcs-web.
+  </div>
+
+  <!-- ============================================================ -->
+  <div class="ask-me">
+    <strong>Stuck on something?</strong> Ask your teacher (Claude Code) right now.
+    Good questions: <em>"What exactly does invalidateQueries do under the hood?"</em> or
+    <em>"Show me how to add a new useQuery call to a page I'm working on."</em>
+  </div>
+
+  <div class="lesson-nav">
+    <a href="0001-the-big-picture.html">← Lesson 1: The Big Picture</a>
+    <a href="0003-typescript-for-react.html">Next: TypeScript for React →</a>
+  </div>
+
+</main>
+
+<script>
+const questions = document.querySelectorAll(".quiz-question");
+const scoreEl   = document.getElementById("quiz-score");
+let answered = 0;
+let correct  = 0;
+
+questions.forEach(q => {
+  const options  = q.querySelectorAll(".quiz-option");
+  const feedback = q.querySelector(".quiz-feedback");
+  let done = false;
+
+  options.forEach(opt => {
+    opt.addEventListener("click", () => {
+      if (done) return;
+      done = true;
+      answered++;
+
+      const isCorrect = opt.dataset.correct === "true";
+      opt.classList.add(isCorrect ? "correct" : "wrong");
+
+      if (!isCorrect) {
+        options.forEach(o => { if (o.dataset.correct === "true") o.classList.add("correct"); });
+        feedback.textContent = "Not quite — the correct answer is highlighted. Re-read the relevant section above.";
+        feedback.style.color = "var(--danger)";
+      } else {
+        correct++;
+        feedback.textContent = "Correct!";
+        feedback.style.color = "var(--success)";
+      }
+
+      if (answered === questions.length) {
+        scoreEl.style.display = "block";
+        const pct = Math.round(correct / questions.length * 100);
+        scoreEl.textContent = `You got ${correct} / ${questions.length} (${pct}%). `;
+        if (pct === 100)       scoreEl.textContent += "Perfect — you've got the mental model.";
+        else if (pct >= 60)    scoreEl.textContent += "Good. Re-read the sections for the ones you missed, then try the codebase exercises.";
+        else                   scoreEl.textContent += "Review the lesson again, then ask your teacher which part is unclear.";
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

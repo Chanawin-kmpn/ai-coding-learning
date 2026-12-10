@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1 — The Big Picture: What Is This Codebase?</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+
+  <!-- Header -->
+  <div class="lesson-meta">
+    <span class="lesson-num">Lesson 01</span>
+    <span class="lesson-tag">Architecture</span>
+    <span class="lesson-tag">Big Picture</span>
+    <span class="lesson-time">~20 min</span>
+  </div>
+
+  <h1>The Big Picture</h1>
+  <p><strong>What is this codebase, and what does every piece do?</strong></p>
+  <p style="color:var(--muted); font-size:0.9rem;">
+    By the end of this lesson you will have a complete map of the SPCS repo in your head.
+    You will know what every major technology is <em>for</em> — even if you can't yet use it.
+    Unknown unknowns become known unknowns. That is the win.
+  </p>
+
+  <!-- ============================================================ -->
+  <h2>What is SPCS?</h2>
+
+  <p>
+    SPCS is a <strong>multi-tenant healthcare platform</strong>. It handles:
+    telemedicine consultations, health checks, prescriptions, pharmacy fulfillment,
+    and employer welfare credits. "Multi-tenant" means many organisations (employers,
+    clinics) share the same software, but their data is kept separate.
+  </p>
+
+  <p>
+    The repo lives at <code>softnetics/kmc-spcs</code> and is organised as a
+    <strong>monorepo</strong> — one Git repository that holds multiple
+    apps and shared packages.
+  </p>
+
+  <!-- ============================================================ -->
+  <h2>The Architecture Map</h2>
+
+  <p>Every request a user makes travels through these layers, top to bottom:</p>
+
+  <div class="arch-grid">
+    <div class="arch-row">
+      <div class="arch-label">Browser</div>
+      <div class="arch-boxes">
+        <div class="arch-box highlight">
+          <strong>spcs-web</strong>
+          <small>What patients &amp; staff see. React app.</small>
+        </div>
+        <div class="arch-box highlight">
+          <strong>customer-web</strong>
+          <small>Customer-facing portal. React app.</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="arch-row">
+      <div class="arch-label">API Server</div>
+      <div class="arch-boxes">
+        <div class="arch-box highlight">
+          <strong>spcs-api</strong>
+          <small>HTTP &amp; gRPC server. Business logic lives here.</small>
+        </div>
+        <div class="arch-box">
+          <strong>inspector</strong>
+          <small>Internal admin tool.</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="arch-row">
+      <div class="arch-label">Workers</div>
+      <div class="arch-boxes">
+        <div class="arch-box">
+          <strong>temporal-worker</strong>
+          <small>Long-running background workflows (e.g. prescription fulfilment).</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="arch-row">
+      <div class="arch-label">Database</div>
+      <div class="arch-boxes">
+        <div class="arch-box">
+          <strong>PostgreSQL</strong>
+          <small>The database. Accessed via Prisma ORM.</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="arch-row">
+      <div class="arch-label">Shared Code</div>
+      <div class="arch-boxes">
+        <div class="arch-box">
+          <strong>packages/*</strong>
+          <small>common, grpc, openfga, pdf, react-hooks, feature-flag…</small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout">
+    <strong>Mental model:</strong>
+    A user clicks a button in <code>spcs-web</code> → that calls <code>spcs-api</code> → the API reads/writes PostgreSQL via Prisma → sometimes kicks off a Temporal workflow for slow operations (like sending a prescription to a pharmacy).
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Technology Glossary</h2>
+
+  <p>Here are every major technology in the repo. For each one, you need to know: <em>what problem does it solve?</em></p>
+
+  <h3>Language</h3>
+  <table class="self-assess">
+    <thead>
+      <tr><th>Technology</th><th>What it solves</th><th>Where used</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>TypeScript</strong></td>
+        <td>JavaScript + static types. Catches mistakes before code runs.</td>
+        <td>Everything except some scripts</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Frontend</h3>
+  <table class="self-assess">
+    <thead>
+      <tr><th>Technology</th><th>What it solves</th><th>Where used</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>React</strong></td>
+        <td>Build UIs from reusable components. Each component is a function that returns HTML.</td>
+        <td>spcs-web, customer-web</td>
+      </tr>
+      <tr>
+        <td><strong>TanStack Router</strong></td>
+        <td>Maps URL paths (<code>/patients/123</code>) to React components. Type-safe routes.</td>
+        <td>spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>TanStack Query</strong></td>
+        <td>Fetches data from the API and caches it. Handles loading/error states automatically.</td>
+        <td>spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>TanStack Form</strong></td>
+        <td>Manages form state and validation in React.</td>
+        <td>spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>Tailwind CSS</strong></td>
+        <td>Styling via utility classes. Write <code>className="text-sm font-bold text-blue-500"</code> instead of a separate CSS file.</td>
+        <td>spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>Radix UI / Base UI</strong></td>
+        <td>Accessible, unstyled UI primitives (dialogs, dropdowns, etc.). You add the styles.</td>
+        <td>spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>Vite</strong></td>
+        <td>Development server and build tool. Makes the browser reload instantly when you save a file.</td>
+        <td>spcs-web</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Backend (spcs-api)</h3>
+  <table class="self-assess">
+    <thead>
+      <tr><th>Technology</th><th>What it solves</th><th>Where used</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Hono</strong></td>
+        <td>HTTP web framework. Defines routes like <code>GET /patients</code> and handles requests/responses. Similar to Express.</td>
+        <td>spcs-api</td>
+      </tr>
+      <tr>
+        <td><strong>Zod</strong></td>
+        <td>Runtime data validation. Ensures the JSON a client sends actually matches what the API expects.</td>
+        <td>spcs-api, spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>Effect</strong></td>
+        <td>A library for writing complex async + error-handling code as composable pipelines. Think of it as "typed async/await with explicit errors".</td>
+        <td>spcs-api</td>
+      </tr>
+      <tr>
+        <td><strong>Prisma</strong></td>
+        <td>ORM — translates TypeScript code into SQL queries. You write <code>prisma.user.findMany()</code>; Prisma writes the SQL.</td>
+        <td>spcs-api</td>
+      </tr>
+      <tr>
+        <td><strong>PostgreSQL</strong></td>
+        <td>The database. Stores all persistent data (patients, appointments, prescriptions…).</td>
+        <td>spcs-api → database</td>
+      </tr>
+      <tr>
+        <td><strong>gRPC</strong></td>
+        <td>High-performance remote procedure calls between services. Like HTTP but with strict schemas and faster binary encoding.</td>
+        <td>spcs-api ↔ temporal-worker</td>
+      </tr>
+      <tr>
+        <td><strong>Better Auth</strong></td>
+        <td>Authentication — handles login, sessions, SSO (single sign-on).</td>
+        <td>spcs-api</td>
+      </tr>
+      <tr>
+        <td><strong>OpenFGA</strong></td>
+        <td>Fine-grained authorisation — answers "is this user allowed to view this patient record?" Implements relationship-based access control.</td>
+        <td>spcs-api, spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>pino</strong></td>
+        <td>Structured logging. Every API request writes a log entry as JSON for monitoring tools to ingest.</td>
+        <td>spcs-api</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Workflows &amp; Observability</h3>
+  <table class="self-assess">
+    <thead>
+      <tr><th>Technology</th><th>What it solves</th><th>Where used</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Temporal</strong></td>
+        <td>Durable workflow orchestration. Runs multi-step processes (send prescription → wait for pharmacy response → notify patient) that can survive server restarts.</td>
+        <td>temporal-worker</td>
+      </tr>
+      <tr>
+        <td><strong>OpenTelemetry</strong></td>
+        <td>Observability standard. Collects traces, metrics, and logs so you can see what your app is doing in production.</td>
+        <td>spcs-api, spcs-web</td>
+      </tr>
+      <tr>
+        <td><strong>PostHog</strong></td>
+        <td>Product analytics. Tracks which features users click and how they behave.</td>
+        <td>spcs-web</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Monorepo Infrastructure</h3>
+  <table class="self-assess">
+    <thead>
+      <tr><th>Technology</th><th>What it solves</th><th>Where used</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>pnpm workspaces</strong></td>
+        <td>Package manager that makes code in <code>packages/*</code> importable by apps as if they were npm packages — without publishing them. <code>@repo/common</code> is a local package.</td>
+        <td>Root</td>
+      </tr>
+      <tr>
+        <td><strong>Turborepo</strong></td>
+        <td>Build system for monorepos. Runs <code>build</code>, <code>lint</code>, <code>test</code> across all apps in the right order and caches results.</td>
+        <td>Root</td>
+      </tr>
+      <tr>
+        <td><strong>Docker / docker-compose</strong></td>
+        <td>Runs PostgreSQL, Temporal, and other services locally without installing them on your machine.</td>
+        <td>Root</td>
+      </tr>
+      <tr>
+        <td><strong>Vitest</strong></td>
+        <td>Test runner. Runs unit and integration tests. Similar to Jest but faster.</td>
+        <td>All apps</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ============================================================ -->
+  <h2>Self-Assessment: Where Are You Right Now?</h2>
+
+  <p>
+    Rate each technology honestly. There are no wrong answers — this is <em>your</em> map.
+    Click a button to record your level. Your ratings stay on this page (they're not saved anywhere).
+  </p>
+
+  <div class="callout tip">
+    <strong>The levels:</strong>
+    <strong style="color:#991b1b">Never heard</strong> = brand new to me &nbsp;|&nbsp;
+    <strong style="color:#92400e">Heard of it</strong> = I know the name &nbsp;|&nbsp;
+    <strong style="color:#1e40af">Used it</strong> = I've written some code with it &nbsp;|&nbsp;
+    <strong style="color:#166534">Fluent</strong> = I understand it well
+  </div>
+
+  <table class="self-assess" id="assess-table">
+    <thead>
+      <tr><th>Technology</th><th>Your Level</th></tr>
+    </thead>
+    <tbody id="assess-body">
+      <!-- filled by JS -->
+    </tbody>
+  </table>
+
+  <div id="assess-summary" style="display:none; margin-top:1.5rem;">
+    <h3>Your Gap Map</h3>
+    <p id="summary-text"></p>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Quiz: Test Your Mental Model</h2>
+
+  <p>Five quick questions. Don't look up the answers — the struggle is the learning.</p>
+
+  <div class="quiz" id="quiz">
+
+    <div class="quiz-question" data-index="0">
+      <p>A developer needs to add a new page to the app that patients visit. Which app in the monorepo do they edit?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">spcs-api — the backend server</div>
+        <div class="quiz-option" data-correct="true">spcs-web — the React frontend app</div>
+        <div class="quiz-option" data-correct="false">temporal-worker — the workflow engine</div>
+        <div class="quiz-option" data-correct="false">packages/common — a shared library</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-index="1">
+      <p>Prisma is described as an ORM. What does that mean in this codebase?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">It manages CSS class names for the UI components</div>
+        <div class="quiz-option" data-correct="false">It handles authentication and session tokens for users</div>
+        <div class="quiz-option" data-correct="true">It translates TypeScript code into SQL database queries</div>
+        <div class="quiz-option" data-correct="false">It compresses HTTP responses for faster network transfer</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-index="2">
+      <p>A prescription must be sent to a pharmacy, then the app waits up to 24 hours for a response before notifying the patient. Which technology handles this?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">TanStack Query — it caches and refetches data</div>
+        <div class="quiz-option" data-correct="false">OpenFGA — it checks whether the user is authorised</div>
+        <div class="quiz-option" data-correct="false">Hono — it defines the HTTP routes for the API</div>
+        <div class="quiz-option" data-correct="true">Temporal — it runs durable multi-step workflows</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-index="3">
+      <p>The <code>@repo/common</code> package is imported by both spcs-api and spcs-web. How does the monorepo make this possible without publishing it to npm?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Docker copies the package into each container at build time</div>
+        <div class="quiz-option" data-correct="true">pnpm workspaces links local packages so they behave like npm packages</div>
+        <div class="quiz-option" data-correct="false">Turborepo bundles all packages into one file before building</div>
+        <div class="quiz-option" data-correct="false">TypeScript path aliases rewrite the import at compile time</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-index="4">
+      <p>OpenFGA is used in the API. A doctor tries to view a patient record. What question does OpenFGA answer?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Is this doctor's session token valid and not expired?</div>
+        <div class="quiz-option" data-correct="true">Is this doctor allowed to access this specific patient record?</div>
+        <div class="quiz-option" data-correct="false">Is this patient's data encrypted correctly in the database?</div>
+        <div class="quiz-option" data-correct="false">Is this API request correctly formatted JSON with no typos?</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+  </div>
+
+  <div class="quiz-score" id="quiz-score"></div>
+
+  <!-- ============================================================ -->
+  <h2>What to Do Next</h2>
+
+  <p>Based on your self-assessment above, your next lessons will go deeper into the layers you marked <em>Never heard</em> or <em>Heard of it</em>. A good order for most people in this codebase:</p>
+
+  <ol>
+    <li><strong>TypeScript fundamentals</strong> — the language everything is written in</li>
+    <li><strong>React &amp; components</strong> — how the frontend is built</li>
+    <li><strong>TanStack Router + Query</strong> — how pages load and fetch data</li>
+    <li><strong>Hono + Zod</strong> — how the API accepts and validates requests</li>
+    <li><strong>Prisma + PostgreSQL</strong> — how data is stored and retrieved</li>
+    <li><strong>Effect</strong> — how complex async logic is composed in the API</li>
+    <li><strong>Temporal</strong> — how long-running workflows work</li>
+  </ol>
+
+  <div class="callout">
+    <strong>Primary source for this lesson:</strong>
+    Read the repo's own <a href="https://github.com/softnetics/kmc-spcs/blob/main/README.md" target="_blank">README.md</a>
+    for the official overview. Then look at
+    <a href="https://github.com/softnetics/kmc-spcs/blob/main/AGENTS.md" target="_blank">AGENTS.md</a>
+    for the scripts, CI, and deploy notes — it's written as documentation for the whole repo.
+  </div>
+
+  <!-- ============================================================ -->
+  <div class="ask-me">
+    <strong>Questions?</strong> Ask your teacher (Claude Code) anything that was unclear.
+    Try: <em>"What is Effect actually doing in spcs-api?"</em> or
+    <em>"Show me a real example of how TanStack Query is used in spcs-web."</em>
+    The more specific your question, the better the answer.
+  </div>
+
+  <div class="lesson-nav">
+    <span style="color:var(--muted)">← (first lesson)</span>
+    <a href="0002-data-flow-in-react.html">Next: Data Flow in React →</a>
+  </div>
+
+</main>
+
+<script>
+// ---- Self-assessment table ----
+const techs = [
+  "TypeScript", "React", "TanStack Router", "TanStack Query", "TanStack Form",
+  "Tailwind CSS", "Radix UI / Base UI", "Vite",
+  "Hono", "Zod", "Effect", "Prisma", "PostgreSQL", "gRPC",
+  "Better Auth", "OpenFGA", "pino (logging)",
+  "Temporal", "OpenTelemetry", "PostHog",
+  "pnpm workspaces", "Turborepo", "Docker", "Vitest"
+];
+
+const levels = [
+  { key: "new",    label: "Never heard", cls: "selected-new"    },
+  { key: "heard",  label: "Heard of it", cls: "selected-heard"  },
+  { key: "used",   label: "Used it",     cls: "selected-used"   },
+  { key: "fluent", label: "Fluent",      cls: "selected-fluent" },
+];
+
+const ratings = {};
+const tbody = document.getElementById("assess-body");
+
+techs.forEach(tech => {
+  const tr = document.createElement("tr");
+  tr.className = "rate-row";
+  const tdName = document.createElement("td");
+  tdName.innerHTML = `<strong>${tech}</strong>`;
+  const tdRate = document.createElement("td");
+  levels.forEach(level => {
+    const btn = document.createElement("button");
+    btn.textContent = level.label;
+    btn.dataset.tech  = tech;
+    btn.dataset.level = level.key;
+    btn.addEventListener("click", () => {
+      // Clear siblings
+      tdRate.querySelectorAll("button").forEach(b => b.className = "");
+      btn.className = level.cls;
+      ratings[tech] = level.key;
+      updateSummary();
+    });
+    tdRate.appendChild(btn);
+  });
+  tr.appendChild(tdName);
+  tr.appendChild(tdRate);
+  tbody.appendChild(tr);
+});
+
+function updateSummary() {
+  const counts = { new: [], heard: [], used: [], fluent: [] };
+  Object.entries(ratings).forEach(([t, l]) => counts[l].push(t));
+  const total = Object.keys(ratings).length;
+  if (total < 5) return;
+
+  const summary = document.getElementById("assess-summary");
+  const text = document.getElementById("summary-text");
+  summary.style.display = "block";
+
+  let msg = "";
+  if (counts.new.length > 0)
+    msg += `<strong style="color:#991b1b">Never heard (${counts.new.length}):</strong> ${counts.new.join(", ")}.<br>`;
+  if (counts.heard.length > 0)
+    msg += `<strong style="color:#92400e">Heard of it (${counts.heard.length}):</strong> ${counts.heard.join(", ")}.<br>`;
+  if (counts.used.length > 0)
+    msg += `<strong style="color:#1e40af">Used it (${counts.used.length}):</strong> ${counts.used.join(", ")}.<br>`;
+  if (counts.fluent.length > 0)
+    msg += `<strong style="color:#166534">Fluent (${counts.fluent.length}):</strong> ${counts.fluent.join(", ")}.`;
+
+  text.innerHTML = msg + `<br><br>Tell your teacher (Claude) this list — they'll design the next lesson around your biggest gaps.`;
+}
+
+// ---- Quiz ----
+const questions = document.querySelectorAll(".quiz-question");
+const scoreEl   = document.getElementById("quiz-score");
+let answered = 0;
+let correct  = 0;
+
+questions.forEach(q => {
+  const options  = q.querySelectorAll(".quiz-option");
+  const feedback = q.querySelector(".quiz-feedback");
+  let done = false;
+
+  options.forEach(opt => {
+    opt.addEventListener("click", () => {
+      if (done) return;
+      done = true;
+      answered++;
+
+      const isCorrect = opt.dataset.correct === "true";
+      opt.classList.add(isCorrect ? "correct" : "wrong");
+
+      if (!isCorrect) {
+        // Reveal the right answer
+        options.forEach(o => {
+          if (o.dataset.correct === "true") o.classList.add("correct");
+        });
+        feedback.textContent = "Not quite — the highlighted answer is correct. Re-read that row in the glossary.";
+        feedback.style.color = "var(--danger)";
+      } else {
+        correct++;
+        feedback.textContent = "Correct!";
+        feedback.style.color = "var(--success)";
+      }
+
+      if (answered === questions.length) {
+        scoreEl.style.display = "block";
+        const pct = Math.round(correct / questions.length * 100);
+        scoreEl.textContent = `You got ${correct} / ${questions.length} (${pct}%). `;
+        if (pct === 100)       scoreEl.textContent += "Perfect — solid mental model!";
+        else if (pct >= 60)    scoreEl.textContent += "Good start. Re-read the rows you missed.";
+        else                   scoreEl.textContent += "Review the glossary tables above, then try again on your next session.";
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>

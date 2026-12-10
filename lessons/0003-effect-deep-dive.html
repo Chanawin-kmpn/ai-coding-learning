@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3 — Effect: What It Is and Why It Exists</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+
+  <div class="lesson-meta">
+    <span class="lesson-num">Lesson 03</span>
+    <span class="lesson-tag">Effect</span>
+    <span class="lesson-tag">Backend</span>
+    <span class="lesson-tag">Deep Dive</span>
+    <span class="lesson-time">~35 min</span>
+  </div>
+
+  <h1>Effect: What It Is and Why It Exists</h1>
+  <p><strong>The library that powers all business logic in spcs-api — explained from the ground up.</strong></p>
+  <p style="color:var(--muted); font-size:0.9rem;">
+    Real file used in this lesson:
+    <code>apps/spcs-api/src/effect-services/appointment.service.ts</code>.
+    This is one of the most important files in the backend.
+    After this lesson you will be able to read it without confusion.
+  </p>
+
+  <!-- ============================================================ -->
+  <h2>Start Here: The Problem Effect Solves</h2>
+
+  <p>Before learning Effect, you need to feel the pain it was built to fix. Consider this normal TypeScript async function:</p>
+
+<pre><code>// Normal async/await — what does this function do when things go wrong?
+async function bookAppointment(appointmentId: string) {
+  const appointment = await prisma.appointment.findUnique({ where: { id: appointmentId } })
+  await temporalService.scheduleReminder(appointment.id)
+  await messagingService.sendConfirmation(appointment.customer.email)
+  return appointment
+}</code></pre>
+
+  <p>This looks fine. But it has three invisible problems:</p>
+
+  <ol>
+    <li><strong>What if the appointment doesn't exist?</strong> <code>findUnique</code> returns <code>null</code>, then <code>appointment.id</code> crashes. The TypeScript type says <code>Appointment | null</code> but nothing forces you to check.</li>
+    <li><strong>What errors can this throw?</strong> Could be a database error, a network error, a Temporal error, a messaging error — you have no idea from reading the signature. Everything is hidden inside <code>Promise&lt;Appointment&gt;</code>.</li>
+    <li><strong>What does this function depend on?</strong> It secretly uses Prisma, Temporal, and MessagingService. You only find out by reading the entire function body.</li>
+  </ol>
+
+  <div class="callout">
+    <strong>Effect's answer:</strong> Make the success value, all possible errors, and all dependencies <em>explicit in the type signature</em> — so the TypeScript compiler can catch mistakes before the code ever runs.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Three-Slot Type: <code>Effect&lt;A, E, R&gt;</code></h2>
+
+  <p>Every Effect is described by three type parameters. Think of it as a promise with extra information attached:</p>
+
+  <table class="self-assess">
+    <thead>
+      <tr><th>Slot</th><th>Name</th><th>Meaning</th><th>Example</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>A</code></td>
+        <td>Success</td>
+        <td>What you get back when it works</td>
+        <td><code>Appointment</code></td>
+      </tr>
+      <tr>
+        <td><code>E</code></td>
+        <td>Error</td>
+        <td>All the ways it can fail — listed explicitly</td>
+        <td><code>NotFoundError | PrismaFindError</code></td>
+      </tr>
+      <tr>
+        <td><code>R</code></td>
+        <td>Requirements</td>
+        <td>Services this effect needs to run</td>
+        <td><code>PrismaService | TemporalService</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>Here is what a function signature looks like in <code>appointment.service.ts</code>:</p>
+
+<pre><code>// From the service's public interface:
+findAppointmentById: (
+  id: string
+) => Effect.Effect&lt;
+  FindAppointmentByIdResult,     // A — success: returns appointment data
+  FindAppointmentByIdError,      // E — errors: NotFoundError | PrismaFindError
+  never                          // R — requirements: none (resolved at service level)
+&gt;</code></pre>
+
+  <p>Just by reading this type, you know: "this function might fail with a <code>NotFoundError</code> or a <code>PrismaFindError</code>." No surprises. If you call this function and forget to handle <code>NotFoundError</code>, TypeScript will tell you before you run the code.</p>
+
+  <div class="callout tip">
+    <strong>Compare to a Promise:</strong>
+    <code>Promise&lt;Appointment&gt;</code> tells you nothing about errors.
+    <code>Effect&lt;Appointment, NotFoundError | PrismaFindError, never&gt;</code> tells you everything.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Generator Syntax: <code>Effect.gen</code> and <code>yield*</code></h2>
+
+  <p>Effect uses a special syntax that looks almost identical to <code>async/await</code>. Once you know the mapping, you can read it fluently.</p>
+
+  <table class="self-assess">
+    <thead>
+      <tr><th>async/await</th><th>Effect equivalent</th><th>What it does</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>async function() { … }</code></td>
+        <td><code>Effect.gen(function* () { … })</code></td>
+        <td>Declares an Effect-based function</td>
+      </tr>
+      <tr>
+        <td><code>await somePromise</code></td>
+        <td><code>yield* someEffect</code></td>
+        <td>Runs the effect, gets the success value</td>
+      </tr>
+      <tr>
+        <td><code>throw new Error(…)</code></td>
+        <td><code>yield* new SomeError(…)</code></td>
+        <td>Fails with a typed error</td>
+      </tr>
+      <tr>
+        <td><code>try { … } catch { … }</code></td>
+        <td><code>.pipe(Effect.catchTag('SomeError', …))</code></td>
+        <td>Handles a specific error by name</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>Here is a real, complete function from <code>appointment.service.ts</code> — read it like async/await:</p>
+
+<pre><code>// From appointment.service.ts — lines ~943–1004
+const updateAppointmentStatus = Effect.fn(
+  'AppointmentService.updateAppointmentStatus'    // ← name, used for tracing/logs
+)(function* (
+  appointmentId: string,
+  status: AppointmentStatus,
+  actionBy: ActionBy
+) {
+  // "yield*" = "await" — run this database query and get the result.
+  // If the DB fails, the error propagates automatically (no try/catch needed).
+  const { statusHistoryLatest } = yield* prisma.appointment.findUniqueOrThrow({
+    select: { statusHistoryLatest: { select: { version: true } } },
+    where: { id: appointmentId },
+  })
+
+  // Create a new status history record
+  const appointmentStatusHistory = yield* prisma.appointmentStatusHistory.create({
+    data: {
+      version: statusHistoryLatest.version + 1,
+      appointmentId: appointmentId,
+      status: status,
+      actionByUserInternalId:
+        actionBy.type === 'USER_INTERNAL' ? actionBy.id : undefined,
+      actionByCustomerId:
+        actionBy.type === 'CUSTOMER' ? actionBy.id : undefined,
+    },
+    select: { id: true },
+  })
+
+  // Update the appointment to point to the new status record
+  const appointment = yield* prisma.appointment.update({
+    where: { id: appointmentId },
+    data: { statusHistoryLatestId: appointmentStatusHistory.id },
+    select: { id: true, refCode: true, … },
+  })
+
+  return { appointment }  // ← success value (the "A" slot)
+})</code></pre>
+
+  <div class="callout">
+    <strong>Key insight:</strong> This function does three database operations in sequence. If <em>any</em> of them fail (network down, record not found, constraint violation), the error automatically propagates up — just like how an uncaught exception propagates in regular code, but here it's typed and expected.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Typed Errors: Why <code>yield* new SomeError()</code></h2>
+
+  <p>When a function should fail because of a business rule (not a system error), Effect uses typed error classes. Here is the slot-validation function from the same file:</p>
+
+<pre><code>// From appointment.service.ts — assertBookableSlotStartForPatient
+const assertBookableSlotStartForPatient = Effect.fn(…)(
+  function* (args: { slotStartDateTime: ConfigType; timezone: string }) {
+
+    if (isBookingSlotInPast(args.slotStartDateTime, args.timezone)) {
+      return yield* new Appointment.SlotInPastError({
+        message: 'Appointment slot start time is in the past',
+      })
+      // ↑ This is a typed "throw". TypeScript knows this function can fail
+      //   with SlotInPastError. The caller MUST handle it.
+    }
+
+    if (dayjs(args.slotStartDateTime).isBefore(dayjs().add(15, 'minute'))) {
+      return yield* new Appointment.SlotTooSoonError({
+        message: 'Appointment slot must start at least 15 minutes from now',
+        data: { minLeadTimeMinutes: 15 },
+      })
+      // ↑ Different typed error for a different business rule.
+    }
+
+    if (isBookingSlotBeyondWindow(args.slotStartDateTime, args.timezone)) {
+      return yield* new Appointment.SlotBeyondBookingWindowError({ … })
+    }
+  }
+)</code></pre>
+
+  <p>These errors are defined at the top of the file:</p>
+
+<pre><code>namespace Appointment {
+  export class NotFoundError extends AppError('NotFoundError', {
+    response: () => ({ message: 'The appointment was not found' }),
+    schema: z.object({ appointmentId: z.string() }),
+  }) {}
+
+  export class SlotInPastError extends AppError('SlotInPastError', {
+    response: () => ({ message: 'The appointment slot is in the past' }),
+  }) {}
+
+  export class SlotTooSoonError extends AppError('SlotTooSoonError', {
+    response: () => ({ message: 'The appointment slot starts too soon' }),
+    schema: z.object({ minLeadTimeMinutes: z.number() }),
+  }) {}
+}</code></pre>
+
+  <p>Each error class has a <strong>name</strong> (the string passed to <code>AppError</code>) and a <strong>response</strong> (what the API sends to the client when this error occurs). The name is what you use in <code>catchTag</code> to handle it.</p>
+
+  <!-- ============================================================ -->
+  <h2>Dependency Injection: <code>yield* PrismaService</code></h2>
+
+  <p>Look at the top of the <code>make</code> function in <code>appointment.service.ts</code>:</p>
+
+<pre><code>const make = Effect.gen(function* () {
+  // "yield*" here means: "get me the PrismaService from the dependency container"
+  const prisma = yield* PrismaService
+  const temporalService = yield* TemporalService
+  const customerMessagingService = yield* CustomerMessagingService
+  const fileUploadService = yield* FileUploadService
+
+  // All the functions defined below can use these services...
+  const listAppointments = Effect.fn(…)(function* (filters) {
+    const results = yield* prisma.appointment.findMany(…)
+    …
+  })
+  …
+})</code></pre>
+
+  <p>This is Effect's dependency injection system. Instead of importing services directly (which makes testing hard), you <em>declare</em> that you need them. The Effect runtime provides them when the program runs — or provides mock versions when you're testing.</p>
+
+  <div class="callout tip">
+    <strong>Why this matters for you:</strong> When you read a service file and see <code>yield* SomeService</code>, that tells you exactly what that service depends on. No need to trace imports through 10 files. The dependencies are listed at the top of <code>make</code>.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Putting It All Together: Reading a Real File</h2>
+
+  <p>Now you have the vocabulary to read <code>appointment.service.ts</code> from top to bottom. Here is the structure:</p>
+
+<pre><code>// 1. ERRORS — defined at the top. These are the typed failures this service can produce.
+namespace Appointment {
+  export class NotFoundError extends AppError(…) {}
+  export class SlotInPastError extends AppError(…) {}
+  …
+}
+
+// 2. TYPES — input/output shapes for each function
+export type FindAppointmentByIdError = Appointment.NotFoundError | PrismaFindError
+export type FindAppointmentByIdResult = { id: string; refCode: string; … }
+
+// 3. MAKE — the factory function that assembles the service
+const make = Effect.gen(function* () {
+
+  // 3a. Get dependencies
+  const prisma = yield* PrismaService
+  const temporalService = yield* TemporalService
+
+  // 3b. Define functions using those dependencies
+  const findAppointmentById = Effect.fn(…)(function* (id: string) {
+    const result = yield* prisma.appointment.findUnique(…)
+      .pipe(
+        Effect.catchTag('PrismaRecordNotFoundError', (error) =>
+          Effect.fail(new Appointment.NotFoundError({ data: { appointmentId: id } }))
+        )
+      )
+    return result
+  })
+
+  // 3c. Return all the functions as the service object
+  return {
+    listAppointments,
+    findAppointmentById,
+    updateAppointmentStatus,
+    …
+  }
+})
+
+// 4. EXPORT — package this into a "Layer" (a dependency container)
+export class AppointmentService extends Context.Tag('AppointmentService')&lt;
+  AppointmentService,
+  …
+&gt;() {}
+
+export const AppointmentServiceLive = Layer.effect(AppointmentService, make)</code></pre>
+
+  <!-- ============================================================ -->
+  <h2>Quiz</h2>
+
+  <p>Five questions. The struggle is the learning — no peeking.</p>
+
+  <div class="quiz" id="quiz">
+
+    <div class="quiz-question">
+      <p>A function signature reads: <code>Effect.Effect&lt;Appointment, NotFoundError | PrismaFindError, never&gt;</code>. What does the middle slot (<code>NotFoundError | PrismaFindError</code>) tell you?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">The function needs NotFoundError and PrismaFindError services to run</div>
+        <div class="quiz-option" data-correct="false">The function returns either a NotFoundError or a PrismaFindError on success</div>
+        <div class="quiz-option" data-correct="true">The function can fail with either a NotFoundError or a PrismaFindError</div>
+        <div class="quiz-option" data-correct="false">The function catches these errors internally and never lets them escape</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>In <code>updateAppointmentStatus</code>, the code writes <code>yield* prisma.appointment.findUniqueOrThrow(…)</code>. What does the <code>yield*</code> do here?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">It logs the database query for debugging purposes in production</div>
+        <div class="quiz-option" data-correct="true">It runs the database query and returns the result — like await, but typed</div>
+        <div class="quiz-option" data-correct="false">It skips the query if the appointment was already cached in memory</div>
+        <div class="quiz-option" data-correct="false">It retries the query automatically if the database connection fails</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>In <code>assertBookableSlotStartForPatient</code>, the code writes <code>return yield* new Appointment.SlotInPastError(…)</code>. What is the equivalent of this in normal async/await code?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">return null — returning nothing because the slot is invalid</div>
+        <div class="quiz-option" data-correct="false">console.error(…) — logging the error for the developer to see</div>
+        <div class="quiz-option" data-correct="true">throw new SlotInPastError(…) — stopping execution with a typed error</div>
+        <div class="quiz-option" data-correct="false">await Promise.reject(…) — rejecting a promise with an error value</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>At the top of <code>make</code>, the code writes <code>const prisma = yield* PrismaService</code>. Why is Prisma obtained this way instead of just importing it directly at the top of the file?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Direct imports are slower because they execute immediately on file load</div>
+        <div class="quiz-option" data-correct="false">TypeScript cannot infer types from directly imported Prisma clients</div>
+        <div class="quiz-option" data-correct="true">Declaring dependencies lets the runtime inject mocks during tests and real services in production</div>
+        <div class="quiz-option" data-correct="false">The Prisma client is not available until the database connection is ready</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>A developer adds a new function to <code>appointment.service.ts</code> that sends an SMS. It can fail with <code>SmsDeliveryError</code>. Where should <code>SmsDeliveryError</code> be defined?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">In a separate errors.ts file and imported at the top of the service</div>
+        <div class="quiz-option" data-correct="false">Inline inside the function body where it is thrown</div>
+        <div class="quiz-option" data-correct="true">Inside the <code>namespace Appointment { … }</code> block at the top of the file</div>
+        <div class="quiz-option" data-correct="false">In the global types file so all services can use it</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+  </div>
+
+  <div class="quiz-score" id="quiz-score"></div>
+
+  <!-- ============================================================ -->
+  <h2>What to Try in the Real Codebase</h2>
+
+  <p>Open <code>apps/spcs-api/src/effect-services/appointment.service.ts</code> and answer these:</p>
+
+  <ol>
+    <li>Find the <code>canBook</code> function. What is its success type (<code>A</code>)? What errors can it produce (<code>E</code>)?</li>
+    <li>Find where <code>CustomerMessagingService</code> is used. Which function calls it, and for what purpose?</li>
+    <li>Find a <code>.pipe(Effect.catchTag(…))</code> call. What error is it catching, and what does it transform it into?</li>
+    <li>Pick any function. Can you name all the services it uses (<code>prisma</code>, <code>temporalService</code>, etc.)? They are the ones from the top of <code>make</code>.</li>
+  </ol>
+
+  <!-- ============================================================ -->
+  <h2>The Big Picture: Where Effect Fits</h2>
+
+  <p>Effect is used in <strong>spcs-api only</strong> (not in spcs-web). It runs all the backend business logic — the rules about what patients can book, what statuses appointments can transition to, what happens when a prescription is fulfilled. The HTTP layer (Hono) calls the Effect services, collects the result, and sends it as JSON.</p>
+
+<pre><code>// Simplified flow:
+HTTP Request
+  → Hono route handler
+    → calls AppointmentService.findAppointmentById(id)
+      → runs as Effect pipeline
+        → queries Prisma
+        → returns Appointment OR fails with NotFoundError
+    → if NotFoundError: Hono sends 404
+    → if success: Hono sends 200 + JSON</code></pre>
+
+  <div class="callout">
+    <strong>Primary source:</strong>
+    <a href="https://effect.website/docs/getting-started/introduction/" target="_blank">Effect docs — Introduction</a>.
+    Read "Why Effect?" first — it explains the problem in their own words.
+    Then read "Creating Effects" to see <code>Effect.gen</code> from scratch.
+  </div>
+
+  <div class="ask-me">
+    <strong>Still confused?</strong> Ask your teacher (Claude Code).
+    Good follow-up questions:
+    <em>"Show me how a Hono route handler calls an Effect service."</em>
+    <em>"What does catchTag do in detail?"</em>
+    <em>"How is an Effect service actually started when the server boots up?"</em>
+  </div>
+
+  <div class="lesson-nav">
+    <a href="0002-data-flow-in-react.html">← Lesson 2: Data Flow in React</a>
+    <a href="0004-tanstack-router.html">Next: TanStack Router →</a>
+  </div>
+
+</main>
+
+<script>
+const questions = document.querySelectorAll(".quiz-question");
+const scoreEl   = document.getElementById("quiz-score");
+let answered = 0, correct = 0;
+
+questions.forEach(q => {
+  const options  = q.querySelectorAll(".quiz-option");
+  const feedback = q.querySelector(".quiz-feedback");
+  let done = false;
+
+  options.forEach(opt => {
+    opt.addEventListener("click", () => {
+      if (done) return;
+      done = true;
+      answered++;
+
+      const isCorrect = opt.dataset.correct === "true";
+      opt.classList.add(isCorrect ? "correct" : "wrong");
+
+      if (!isCorrect) {
+        options.forEach(o => { if (o.dataset.correct === "true") o.classList.add("correct"); });
+        feedback.textContent = "Not quite — the correct answer is highlighted. Re-read the relevant section.";
+        feedback.style.color = "var(--danger)";
+      } else {
+        correct++;
+        feedback.textContent = "Correct!";
+        feedback.style.color = "var(--success)";
+      }
+
+      if (answered === questions.length) {
+        scoreEl.style.display = "block";
+        const pct = Math.round(correct / questions.length * 100);
+        scoreEl.textContent = `You got ${correct} / ${questions.length} (${pct}%). `;
+        if (pct === 100)    scoreEl.textContent += "Perfect — you now have the mental model for Effect.";
+        else if (pct >= 60) scoreEl.textContent += "Good foundation. Re-read the sections for the ones you missed.";
+        else                scoreEl.textContent += "Effect is genuinely hard to absorb on first read. Ask your teacher which part is unclear.";
+      }
+    });
+  });
+});
+</script>
+
+</body>
+</html>
