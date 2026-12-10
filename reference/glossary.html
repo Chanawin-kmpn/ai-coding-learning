@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reference — SPCS Glossary</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    dl { margin: 0; }
+    dt { font-weight: 700; margin-top: 1rem; }
+    dt code { font-size: 0.95em; }
+    dd { margin: 0.15rem 0 0 0; }
+    dd small { display: block; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="lesson-meta"><span class="lesson-num">Reference</span><span class="lesson-tag">Glossary</span></div>
+  <h1>SPCS Glossary</h1>
+  <p style="color:var(--muted)">The words used in every lesson. Once a term is here, lessons use it with this meaning.</p>
+
+  <h2>React &amp; data flow</h2>
+  <dl>
+    <dt>Props</dt><dd>Data a parent passes down to a child component. Data flows down. <small><a href="../lessons/0002-data-flow-in-react.html">Lesson 2</a></small></dd>
+    <dt>Callback</dt><dd>A function passed as a prop so the child can tell the parent something happened. Events flow up.</dd>
+    <dt>Local state (<code>useState</code>)</dt><dd>UI-only data owned by one component: is the dialog open, what's typed in the box.</dd>
+    <dt>Server state (<code>useQuery</code>)</dt><dd>Data that lives in the API/database. TanStack Query fetches, caches and refreshes it.</dd>
+    <dt>Query key</dt><dd>The array that names a cached piece of server data, e.g. <code>['patients', filters]</code>.</dd>
+    <dt>Invalidate</dt><dd>Mark cached data as stale so TanStack Query fetches it again, usually after a mutation.</dd>
+    <dt>Mutation (<code>useMutation</code>)</dt><dd>A request that changes server data (create / update / delete).</dd>
+  </dl>
+
+  <h2>Routing (TanStack Router)</h2>
+  <dl>
+    <dt>Route</dt><dd>A URL paired with what renders for it. In spcs-web, one file under <code>src/routes/</code>. <small><a href="../lessons/0004-tanstack-router-file-to-url.html">Lesson 4</a> · <a href="tanstack-router.html">cheat sheet</a></small></dd>
+    <dt>Route tree</dt><dd>The nested set of all routes, generated into <code>routeTree.gen.ts</code>. Never edit it by hand.</dd>
+    <dt>Root route</dt><dd><code>__root.tsx</code>. Always matched and always rendered.</dd>
+    <dt>Index route</dt><dd><code>index.tsx</code>. The page shown at exactly its folder's URL.</dd>
+    <dt>Layout route</dt><dd>A <code>route.tsx</code> that wraps every page below it and renders them in its <code>&lt;Outlet /&gt;</code>.</dd>
+    <dt>Pathless</dt><dd>A <code>_name</code> segment. Part of the folder structure but not of the URL.</dd>
+    <dt>Outlet</dt><dd>The spot in a layout where the matched child page is rendered.</dd>
+    <dt><code>beforeLoad</code></dt><dd>Runs before a route (and all its children) loads. Used for guards and redirects. What it returns becomes route context.</dd>
+    <dt>Guard</dt><dd>A check in <code>beforeLoad</code> that redirects you if you aren't allowed in (<code>authGuard</code>, <code>noAuthGuard</code>, <code>permissionGuard</code>).</dd>
+    <dt>Route context</dt><dd>Data made available to a route and its children, read with <code>Route.useRouteContext()</code>.</dd>
+    <dt>Search params</dt><dd>The <code>?key=value</code> part of a URL. In SPCS they are checked with <code>validateSearch</code> + Zod.</dd>
+  </dl>
+
+  <h2>Backend (Effect)</h2>
+  <dl>
+    <dt>Effect <code>&lt;A, E, R&gt;</code></dt><dd>A description of work with typed Success (A), Error (E) and Requirements (R). <small><a href="../lessons/0003-effect-deep-dive.html">Lesson 3</a></small></dd>
+    <dt><code>Effect.gen</code> / <code>yield*</code></dt><dd>Effect's version of <code>async</code> / <code>await</code>.</dd>
+    <dt>Typed error</dt><dd>A named error class (e.g. <code>SlotInPastError</code>) that appears in the E slot. You fail with it using <code>yield* new X()</code>.</dd>
+    <dt><code>catchTag</code></dt><dd>Handle one typed error by its name.</dd>
+    <dt>Dependency injection</dt><dd>Code asks for what it needs by name, and something at the top supplies it. Effect does this with services and layers; the older spcs-api code uses tsyringe. <small><a href="../lessons/0005-services-and-layers.html">Lesson 5</a> · <a href="effect-services-layers.html">cheat sheet</a></small></dd>
+    <dt>Service</dt><dd>A named bundle of functions (e.g. <code>StationService</code> → <code>{ listSources, listStations }</code>). In SPCS, declared with <code>class X extends Effect.Service</code>.</dd>
+    <dt>Tag</dt><dd>The name you ask for a service by (<code>yield* X</code>). With <code>Effect.Service</code>, the class itself is the tag.</dd>
+    <dt>R (requirements)</dt><dd>The third slot of an Effect: the services it still needs. It must be <code>never</code> before the Effect can run.</dd>
+    <dt>Layer</dt><dd>The recipe that builds a service: <code>Layer&lt;Out, Error, In&gt;</code>. Built once and shared. Each service gets one as <code>X.Default</code>.</dd>
+    <dt>Provide</dt><dd>Supply a layer to an Effect (<code>Effect.provide</code>), which removes those services from R.</dd>
+    <dt><code>MainLayer</code></dt><dd>The single layer in <code>spcs-api/src/utils/layer.ts</code> that wires every service, the database, logging and tracing together.</dd>
+    <dt><code>c.get('effect').run</code></dt><dd>The helper (from <code>middlewares/effect.ts</code>) that a Hono route uses to provide <code>MainLayer</code>, run a program, and map the result to a Response.</dd>
+  </dl>
+</main>
+</body>
+</html>

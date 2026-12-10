@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reference — Effect Services &amp; Layers in spcs-api</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+  <div class="lesson-meta"><span class="lesson-num">Reference</span><span class="lesson-tag">Effect v3</span><span class="lesson-tag">spcs-api</span></div>
+  <h1>Services &amp; Layers in spcs-api</h1>
+  <p style="color:var(--muted)">Taught in <a href="../lessons/0005-services-and-layers.html">Lesson 5</a> · Sources: <a href="https://effect.website/docs/requirements-management/services/">services</a>, <a href="https://effect.website/docs/requirements-management/layers/">layers</a>, <a href="https://effect.website/docs/requirements-management/layer-memoization/">memoization</a></p>
+
+  <h2>In one line each</h2>
+  <table class="rules">
+    <tr><td><strong>Service</strong></td><td>A named bundle of functions, e.g. <code>{ listSources, listStations }</code>.</td></tr>
+    <tr><td><strong>Tag</strong></td><td>The name you ask for it by. With <code>Effect.Service</code>, the class itself is the tag.</td></tr>
+    <tr><td><strong>R slot</strong></td><td>The to-do list of services a program still needs. It must be <code>never</code> before the program can run.</td></tr>
+    <tr><td><strong>Layer</strong></td><td>The recipe that builds a service: <code>Layer&lt;Out, Error, In&gt;</code>. Built once and shared.</td></tr>
+    <tr><td><strong>Provide</strong></td><td>Supply a layer to a program. This removes those services from R.</td></tr>
+  </table>
+
+  <h2>Write a service (SPCS pattern)</h2>
+<pre><code>// effect-services/holiday.service.ts
+import { createEffectFunctionBuilder } from '@/utils/effect'
+import { Effect } from 'effect'
+import { Prisma as PrismaEffect } from '@repo/database/effect'
+
+const effect = Effect.gen(function* () {
+  const prisma = yield* PrismaEffect              // dependencies at the top (run once)
+  const fn = createEffectFunctionBuilder('HolidayService')
+
+  const listHolidays = fn('listHolidays', () =&gt;
+    Effect.gen(function* () {
+      return yield* prisma.holiday.findMany({ … })
+    })
+  )
+  return { listHolidays }
+})
+
+class HolidayService extends Effect.Service&lt;HolidayService&gt;()('HolidayService', { effect }) {}
+export { HolidayService }</code></pre>
+
+  <h2>Register it: don't skip this step</h2>
+<pre><code>// utils/layer.ts
+const ServiceLayer = Layer.mergeAll(
+  …,
+  HolidayService.Default,          // ← add here, or requests fail with "Service not found"
+)</code></pre>
+  <p style="font-size:0.85rem">The type checker will <strong>not</strong> catch a missing service, because <code>middlewares/effect.ts</code> uses <code>Layer&lt;any, any, any&gt;</code> and <code>runPromise as any</code>.</p>
+
+  <h2>Call it from a Hono route</h2>
+<pre><code>async (c) =&gt; {
+  const r = getTypedResponse(c)
+  const program = Effect.gen(function* () {
+    const holidays = yield* HolidayService
+    return yield* holidays.listHolidays()
+  })
+  return c.get('effect').run(program, {
+    onSuccess: (value) =&gt; r.ok(200, { data: value }),
+    onFailure: (error) =&gt; r.err('InternalServerError', { message: error.message }),
+  })
+}</code></pre>
+
+  <h2>Layer combinators</h2>
+  <table class="rules">
+    <tr><th>Call</th><th>Meaning</th></tr>
+    <tr><td><code>Layer.mergeAll(a, b, …)</code></td><td>Side by side: outputs and needs both combined</td></tr>
+    <tr><td><code>x.pipe(Layer.provide(y))</code></td><td>y fills x's needs. y is <em>not</em> exposed to routes</td></tr>
+    <tr><td><code>x.pipe(Layer.provideMerge(y))</code></td><td>y fills x's needs <em>and</em> is exposed to routes</td></tr>
+    <tr><td><code>Effect.provide(program, layer)</code></td><td>Supply a layer to a program, so R shrinks</td></tr>
+    <tr><td><code>Effect.runPromise(program)</code></td><td>Actually run it (R must be <code>never</code>)</td></tr>
+  </table>
+
+  <h2>Request path</h2>
+  <div class="tree">index.ts            .use(effectMiddleware(MainLayer))
+controller.ts       program = Effect.gen(… yield* XService …)    R = XService
+                    c.get('effect').run(program, { onSuccess, onFailure })
+middlewares/effect  mapBoth → catchAll → annotateLogs → provide(MainLayer) → runPromise</div>
+
+  <h2>The two DI styles in spcs-api</h2>
+  <table class="rules">
+    <tr><th>Older: tsyringe</th><th>Newer: Effect</th></tr>
+    <tr><td><code>@singleton()</code> class + <code>@inject(PrismaService)</code></td><td><code>class X extends Effect.Service</code></td></tr>
+    <tr><td><code>container.resolve(X)</code></td><td><code>yield* X</code></td></tr>
+    <tr><td><code>Result.ok / Result.err</code></td><td>typed E slot + <code>Data.TaggedError</code></td></tr>
+  </table>
+</main>
+</body>
+</html>

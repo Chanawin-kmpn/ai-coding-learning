@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reference — TanStack Router in spcs-web</title>
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+  <div class="lesson-meta">
+    <span class="lesson-num">Reference</span>
+    <span class="lesson-tag">TanStack Router</span>
+  </div>
+  <h1>TanStack Router in spcs-web</h1>
+  <p style="color:var(--muted)">Folder: <code>apps/spcs-web/src/routes/</code> · Taught in <a href="../lessons/0004-tanstack-router-file-to-url.html">Lesson 4</a> · Source: <a href="https://tanstack.com/router/latest/docs/framework/react/routing/file-naming-conventions">file naming conventions</a></p>
+
+  <h2>File names → URLs</h2>
+  <table class="rules">
+    <tr><th>Pattern</th><th>Meaning</th><th>Example</th></tr>
+    <tr><td><code>__root.tsx</code></td><td>Always rendered. Wraps the whole app</td><td>html shell, toasts, devtools</td></tr>
+    <tr><td><code>folder/</code></td><td>URL segment</td><td><code>settings/</code> → <code>/settings</code></td></tr>
+    <tr><td><code>index.tsx</code></td><td>Page at the folder's exact URL</td><td><code>packages/index.tsx</code> → <code>/packages</code></td></tr>
+    <tr><td><code>name.tsx</code></td><td>Page with the file name as its last segment</td><td><code>users/internal.tsx</code> → <code>…/users/internal</code></td></tr>
+    <tr><td><code>route.tsx</code></td><td>Layout for its folder: renders <code>&lt;Outlet /&gt;</code> for the child page</td><td><code>_sidebar/route.tsx</code></td></tr>
+    <tr><td><code>_name</code></td><td>Pathless: left out of the URL</td><td><code>_auth</code>, <code>_sidebar</code></td></tr>
+    <tr><td><code>-name</code></td><td>Ignored: code kept next to the page, not a route</td><td><code>-components/</code>, <code>-data.ts</code></td></tr>
+    <tr><td><code>(name)</code></td><td>Route group: for organizing only (not used in SPCS)</td><td>—</td></tr>
+    <tr><td><code>$name</code></td><td>Dynamic segment (not used in SPCS yet)</td><td><code>$id.tsx</code> → <code>/123</code></td></tr>
+  </table>
+
+  <h2>URL → file: the method</h2>
+  <ol>
+    <li>Write down the URL segments: <code>/settings/stations</code>.</li>
+    <li>Slot the pathless folders back in: <code>_auth/_sidebar/</code>.</li>
+    <li>End with <code>index.tsx</code> (or <code>name.tsx</code>): <code>_auth/_sidebar/settings/stations/index.tsx</code>.</li>
+    <li>Not sure? Search <code>routeTree.gen.ts</code> for the URL. It lists every route's <code>path</code> and parent.</li>
+  </ol>
+
+  <h2>Layouts and guards in SPCS</h2>
+  <table class="rules">
+    <tr><th>File</th><th>What it adds</th></tr>
+    <tr><td><code>_auth/_sidebar/route.tsx</code></td><td><code>beforeLoad: guard.authGuard()</code> + sidebar + <code>&lt;Outlet /&gt;</code></td></tr>
+    <tr><td><code>_auth/</code></td><td><strong>Nothing</strong>. It has no route.tsx, so it is only a folder name</td></tr>
+    <tr><td><code>_auth/reset-password/index.tsx</code></td><td>Its own <code>beforeLoad</code>. No sidebar</td></tr>
+    <tr><td><code>_noauth/login/index.tsx</code></td><td><code>beforeLoad: guard.noAuthGuard()</code></td></tr>
+    <tr><td><code>…/patients/index.tsx</code></td><td>Page-level <code>guard.permissionGuard(['patient.users.view'])</code></td></tr>
+  </table>
+
+  <h2>Anatomy of a route file</h2>
+<pre><code>export const Route = createFileRoute('/_auth/_sidebar/packages/')({  // path: written by the plugin
+  beforeLoad: async () =&gt; { … },        // runs first: guard / redirect / add context
+  validateSearch: zodValidator(Schema), // ?query params, checked with Zod (Lesson 5)
+  component: RouteComponent,            // what renders
+})
+
+// inside components:
+Route.useRouteContext()   // read what beforeLoad returned
+Route.useSearch()         // read validated search params
+useNavigate()             // change URL / search params
+&lt;Outlet /&gt;                // (layouts only) where the child page renders</code></pre>
+
+  <h2>Rules of thumb</h2>
+  <ul>
+    <li>Never edit <code>routeTree.gen.ts</code>. Run the dev server and it regenerates.</li>
+    <li>Protection lives in <code>beforeLoad</code>, never in a folder name.</li>
+    <li>A bug that shows on every sidebar page? Look in the layout (<code>_sidebar/route.tsx</code>) first.</li>
+    <li>See the live route matches in the devtools' <strong>TanStack Router</strong> tab.</li>
+  </ul>
+</main>
+</body>
+</html>

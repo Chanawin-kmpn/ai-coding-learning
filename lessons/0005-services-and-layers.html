@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5 — Services &amp; Layers: How spcs-api Wires Itself Together</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="../assets/quiz.js" defer></script>
+</head>
+<body>
+<main>
+
+  <div class="lesson-meta">
+    <span class="lesson-num">Lesson 05</span>
+    <span class="lesson-tag">Effect</span>
+    <span class="lesson-tag">Hono</span>
+    <span class="lesson-tag">Backend</span>
+    <span class="lesson-time">~30 min</span>
+  </div>
+
+  <h1>Services &amp; Layers</h1>
+  <p><strong>What they are, why spcs-api uses them, and how a Hono route ends up calling one.</strong></p>
+  <p style="color:var(--muted); font-size:0.9rem;">
+    Real files used in this lesson, all under <code>apps/spcs-api/src/</code>:
+    <code>effect-services/station.service.ts</code> (61 lines, the smallest service),
+    <code>utils/layer.ts</code>, <code>middlewares/effect.ts</code>, <code>index.ts</code>, and
+    <code>api/v1/external/[sourceIdentifier]/stations/controller.ts</code>.
+  </p>
+
+  <!-- ============================================================ -->
+  <div class="warmup" data-quiz>
+    <h3>Warm-up: from earlier lessons</h3>
+
+    <div class="quiz-question" data-explain="A layout's beforeLoad runs before every page nested below it (Lesson 4).">
+      <p>Which piece of a TanStack route runs the login check before any page under it loads?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="true">The beforeLoad of the layout route</div>
+        <div class="quiz-option" data-correct="false">The Outlet inside the layout route</div>
+        <div class="quiz-option" data-correct="false">The _auth prefix on the folder name</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-explain="yield* is Effect's await (Lesson 3).">
+      <p>Inside <code>Effect.gen(function* () { … })</code>, what plays the role of <code>await</code>?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Effect.runPromise( … )</div>
+        <div class="quiz-option" data-correct="false">return new Promise( … )</div>
+        <div class="quiz-option" data-correct="true">yield* in front of an effect</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>1. The Problem: Code Needs Things</h2>
+
+  <p>A function that lists stations needs a database client. There are three ways to give it one:</p>
+
+  <table class="rules">
+    <tr><th>Approach</th><th>Looks like</th><th>The catch</th></tr>
+    <tr>
+      <td><strong>Import a global</strong></td>
+      <td><code>import { prisma } from './db'</code></td>
+      <td>The dependency is hidden. You only find it by reading the body, and you can't swap it out for a test.</td>
+    </tr>
+    <tr>
+      <td><strong>Pass it in</strong></td>
+      <td><code>listStations(prisma, ids)</code></td>
+      <td>It's explicit, but every caller (and its caller…) must carry <code>prisma</code> along. This is the backend version of <em>prop drilling</em>.</td>
+    </tr>
+    <tr>
+      <td><strong>Ask for it by name</strong></td>
+      <td><code>const prisma = yield* PrismaEffect</code></td>
+      <td>Something at the top of the app has to supply it. That something is a <strong>Layer</strong>.</td>
+    </tr>
+  </table>
+
+  <p>You have seen the third approach before. In Lesson 4, <code>_sidebar/route.tsx</code> put <code>auth</code> into
+    <em>route context</em>, and the page pulled it out with <code>Route.useRouteContext()</code> instead of receiving it as a prop.
+    Effect works the same way, with one big addition: <strong>the type system keeps track of what has been asked for</strong>.</p>
+
+  <div class="callout">
+    The general name for "ask for it, and let something else supply it" is <strong>dependency injection</strong>.
+    In Effect, the thing you ask for is a <strong>service</strong> and the thing that supplies it is a <strong>layer</strong>.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>2. A Service: A Named Bundle of Functions</h2>
+
+  <p>The Effect docs define a service as <em>"a reusable component or functionality that can be used by different parts of an application"</em>.
+    It has two parts: <em>"a unique identifier"</em> and <em>"a type describing the possible operations"</em>.
+    <sup class="cite"><a href="https://effect.website/docs/requirements-management/services/#creating-a-service" target="_blank">[services]</a></sup>
+    Here is the whole of <code>station.service.ts</code>, trimmed:</p>
+
+<pre><code>import { Prisma as PrismaEffect } from '@repo/database/effect'
+
+const effect = Effect.gen(function* () {
+  const prisma = yield* PrismaEffect            // ① ask for a service it depends on
+
+  const fn = createEffectFunctionBuilder('StationService')   // adds log/trace names
+
+  const listStations = fn('listStations', (sourceIds: string[]) =&gt;
+    Effect.gen(function* () {
+      return yield* prisma.station.findMany({   // ② use it
+        where: { sourceId: { in: sourceIds } },
+        select: { id: true, name: true, … },
+      })
+    })
+  )
+
+  return { listSources, listStations }          // ③ the "bundle of functions"
+})
+
+class StationService extends Effect.Service&lt;StationService&gt;()(
+  'StationService',                             // ④ the unique name (identifier)
+  { effect }                                    // ⑤ how to build it: run `effect` above
+) {}</code></pre>
+
+  <ol>
+    <li><strong>①</strong> The service needs the database, so it asks for it by name. It never creates its own Prisma client.</li>
+    <li><strong>③</strong> What the <code>effect</code> returns is the service: an object of functions. Callers will get exactly <code>{ listSources, listStations }</code>.</li>
+    <li><strong>④⑤</strong> <code>Effect.Service</code> wraps all of this into one class. The docs call it <em>"syntactic sugar over <code>Context.Tag</code> plus the accompanying layer"</em>, and
+      <em>"the class constructor itself acts as the tag"</em>. So <code>StationService</code> is both the type <em>and</em> the name you ask for it by.
+      <sup class="cite"><a href="https://effect.website/docs/requirements-management/layers/#simplifying-service-definitions-with-effectservice" target="_blank">[Effect.Service]</a></sup></li>
+  </ol>
+
+  <h3>Asking for a service puts it in the R slot</h3>
+  <p>Here is the program from the stations route handler. Hover over <code>program</code> in your editor and you'll see the third slot fill in:</p>
+
+<pre><code>const program = Effect.gen(function* () {
+  const service = yield* StationService           // ask for the service
+  return yield* service.listStations([source.id]) // use it
+})
+// program: Effect&lt;Station[], PrismaFindError, StationService&gt;
+//                                                  ^^^^^^^^^^^^^^ R = "needs StationService"</code></pre>
+
+  <p>This is the part of <code>Effect&lt;A, E, R&gt;</code> that Lesson 3 skipped. <strong>R is a to-do list of services that still have to be supplied.</strong>
+    The docs: the type <em>"indicates that our program requires the … service to be provided in order to execute"</em>.
+    <sup class="cite"><a href="https://effect.website/docs/requirements-management/services/#using-the-service" target="_blank">[using the service]</a></sup>
+    A program can only run once R is <code>never</code>, meaning nothing is left on the list.</p>
+
+  <!-- ============================================================ -->
+  <h2>3. A Layer: The Recipe That Builds a Service</h2>
+
+  <p>A service is <em>what you use</em>. A layer is <em>the recipe for building it</em>, including how to get the things it needs.
+    The docs: <em>"Layers act as constructors for creating services"</em>.
+    <sup class="cite"><a href="https://effect.website/docs/requirements-management/layers/" target="_blank">[layers]</a></sup></p>
+
+  <pre><code>Layer&lt;RequirementsOut, Error, RequirementsIn&gt;
+//    what it builds   could fail   what it needs to build it</code></pre>
+
+  <p>You almost never write a layer by hand in SPCS. Each <code>Effect.Service</code> class creates one for you, called <code>.Default</code>:</p>
+
+  <table class="rules">
+    <tr><th>Layer</th><th>Builds</th><th>Needs</th><th>Where it's defined</th></tr>
+    <tr><td><code>StationService.Default</code></td><td>StationService</td><td>Prisma</td><td>generated by <code>Effect.Service</code></td></tr>
+    <tr><td><code>AppointmentService.Default</code></td><td>AppointmentService</td><td>Prisma, SmsService</td><td>generated by <code>Effect.Service</code></td></tr>
+    <tr><td><code>Prisma.layer({ adapter })</code></td><td>Prisma (+ PrismaClient)</td><td>nothing</td><td>generated code in <code>packages/database/generated/effect</code></td></tr>
+  </table>
+
+  <p>The Prisma one is written the long way, without the sugar, so you can see what <code>Effect.Service</code> hides:</p>
+<pre><code>// packages/database/generated/effect/index.ts (generated, ~line 4983)
+export class Prisma extends Context.Tag("Prisma")&lt;Prisma, IPrismaService&gt;() {
+  static Default: Layer.Layer&lt;Prisma, never, PrismaClient&gt; = Layer.effect(Prisma, this.make)
+  //                          builds ↑   fails ↑  needs ↑</code></pre>
+
+  <!-- ============================================================ -->
+  <h2>4. Wiring: Snapping the Layers Together</h2>
+
+  <p>Every service needs something, so the layers have to be connected, with each layer's needs filled by another layer's output.
+    That happens in one file, <code>utils/layer.ts</code>:</p>
+
+<pre><code>const DatabaseLayer = Prisma.layer({
+  adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
+})
+
+const ServiceLayer = Layer.mergeAll(          // ① put the services side by side
+  AppointmentService.Default,
+  StationService.Default,
+  …
+)
+  .pipe(Layer.provideMerge(PatientService.Default))   // ② feed in what they need,
+  .pipe(
+    Layer.provideMerge(SmsService.Default),           //    and keep those services
+    Layer.provideMerge(DatabaseLayer)                 //    available to routes too
+  )
+
+export const MainLayer = pipe(ServiceLayer,
+  Layer.provide(NodeSdkLive),                 // ③ tracing (OpenTelemetry)
+  Layer.provide(Logger.json)                  //    and logging
+)</code></pre>
+
+  <div class="arch-grid">
+    <div class="arch-row">
+      <div class="arch-label">Routes use</div>
+      <div class="arch-boxes">
+        <div class="arch-box highlight"><strong>Appointment</strong><small>needs Prisma, Sms</small></div>
+        <div class="arch-box highlight"><strong>Station</strong><small>needs Prisma</small></div>
+        <div class="arch-box highlight"><strong>Package, Slot…</strong><small>needs Prisma</small></div>
+      </div>
+    </div>
+    <div class="arch-row">
+      <div class="arch-label">provideMerge</div>
+      <div class="arch-boxes">
+        <div class="arch-box"><strong>PatientService</strong></div>
+        <div class="arch-box"><strong>SmsService</strong></div>
+      </div>
+    </div>
+    <div class="arch-row">
+      <div class="arch-label">provideMerge</div>
+      <div class="arch-boxes">
+        <div class="arch-box"><strong>DatabaseLayer</strong><small>one Prisma client</small></div>
+      </div>
+    </div>
+    <div class="arch-row">
+      <div class="arch-label">provide</div>
+      <div class="arch-boxes">
+        <div class="arch-box"><strong>Tracing</strong></div>
+        <div class="arch-box"><strong>Logger</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <table class="rules">
+    <tr><th>Function</th><th>Plain meaning</th></tr>
+    <tr><td><code>Layer.mergeAll(a, b)</code></td><td>Put side by side. Builds everything a and b build, and needs everything a and b need.</td></tr>
+    <tr><td><code>Layer.provide(x)</code></td><td>Fill needs with x. x is used up inside and <em>not</em> handed to routes.</td></tr>
+    <tr><td><code>Layer.provideMerge(x)</code></td><td>Fill needs with x, <em>and</em> keep x available to routes too.</td></tr>
+  </table>
+  <p style="font-size:0.85rem; color:var(--muted)">Sources: <a href="https://effect.website/docs/requirements-management/layers/#combining-layers" target="_blank">combining layers</a> (merge, provide, provideMerge). <code>Layer.mergeAll</code> is the many-argument version of <code>Layer.merge</code>.</p>
+
+  <div class="callout tip">
+    <strong>Built once, shared everywhere.</strong> The docs: <em>"layers are shared by default … the layer will only be allocated a single time"</em>
+    <sup class="cite"><a href="https://effect.website/docs/requirements-management/layer-memoization/" target="_blank">[memoization]</a></sup>.
+    So <code>AppointmentService</code> and <code>StationService</code> both get <em>the same</em> Prisma client from <code>DatabaseLayer</code>.
+    That's also why <code>const prisma = yield* PrismaEffect</code> sits at the <em>top</em> of each service. It runs once, when the service is built, and every function inside reuses it.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>5. A Request, Start to Finish</h2>
+
+  <p>Now the question you asked: <strong>how does a Hono route call a service?</strong> Follow <code>GET /api/v1/external/:sourceSlug/stations</code>:</p>
+
+  <h3>Step 1: the server hands MainLayer to a middleware (once, at boot)</h3>
+<pre><code>// index.ts
+export const rootApp = new Hono()
+  .use(cors(…))
+  …
+  .use(effectMiddleware(MainLayer))     // ← every request gets c.get('effect').run(…)
+  .route('/', apiRoot)</code></pre>
+
+  <h3>Step 2: the route handler describes the work as a program</h3>
+<pre><code>// api/v1/external/[sourceIdentifier]/stations/controller.ts
+async (c) =&gt; {
+  const r = getTypedResponse(c)
+  const { source } = await authContext.requireSourceAccess(sourceSlug)   // plain async auth check
+
+  const program = Effect.gen(function* () {      // nothing runs yet, this is just a description
+    const service = yield* StationService
+    return yield* service.listStations([source.id])
+  })                                             // R = StationService
+
+  return c.get('effect').run(program, {          // hand it to the middleware…
+    onSuccess: (value) =&gt; r.ok(200, { data: value.map(…) }),               // A → 200 JSON
+    onFailure: (error) =&gt; r.err('InternalServerError', { message: error.message }),  // E → error JSON
+  })
+}</code></pre>
+
+  <h3>Step 3: the middleware supplies the layer and runs it</h3>
+<pre><code>// middlewares/effect.ts (trimmed)
+run: (program, mapper) =&gt; pipe(
+  program,
+  Effect.mapBoth(mapper),                 // success → onSuccess(…), failure → onFailure(…)
+  Effect.catchAll((errRes) =&gt; Effect.succeed(errRes)),   // an error response is still a response
+  Effect.annotateLogs({ 'http.requestId': …, 'http.url': … }),  // every log line gets request info
+  Effect.provide(layer),                  // ★ supply MainLayer → R becomes never
+  Effect.runPromise                       // ★ actually run it, and return a Promise&lt;Response&gt;
+)</code></pre>
+
+  <div class="tree">HTTP GET /api/v1/external/acme/stations
+  → Hono middlewares (cors, requestId, logger, <span class="layout">effectMiddleware</span>)
+  → stations controller: auth check, then build <span class="url">program</span>   R = StationService
+  → c.get('effect').run(program, …)
+       → Effect.provide(<span class="layout">MainLayer</span>)                    R = never ✓
+       → Effect.runPromise → StationService.listStations → Prisma → Postgres
+       → success? onSuccess → 200 JSON     failure? onFailure → error JSON
+  → Hono sends the Response</div>
+
+  <p><strong>The two ★ lines are the whole trick.</strong> Route files never build services and never import a Prisma client.
+    They describe what they need (<code>yield* StationService</code>), and the middleware supplies all of it in one place.</p>
+
+  <!-- ============================================================ -->
+  <h2>6. Why Bother? An Honest Look</h2>
+
+  <table class="rules">
+    <tr><th>Benefit</th><th>Where you see it in SPCS</th></tr>
+    <tr><td><strong>Dependencies are visible</strong>, both in the type (R) and in the first lines of each service</td><td>The top of <code>appointment.service.ts</code>: <code>yield* PrismaEffect</code>, <code>yield* SmsService</code>. That's the full list.</td></tr>
+    <tr><td><strong>Built once, shared</strong>: one DB client, one SMS client</td><td><code>DatabaseLayer</code> in <code>utils/layer.ts</code></td></tr>
+    <tr><td><strong>One place to change wiring</strong></td><td>Switch the logger with <code>env.APP_LOG_FORMAT</code>, in one line of <code>layer.ts</code></td></tr>
+    <tr><td><strong>Swappable for tests</strong>: give a fake service instead of the real one</td><td>Not used yet. spcs-api has no service tests so far, only <code>utils/slots/*.test.ts</code>. The docs show how: <a href="https://effect.website/docs/requirements-management/layers/#mocking-the-service-directly" target="_blank">mocking the service</a></td></tr>
+  </table>
+
+  <div class="callout warn">
+    <strong>Gotcha in SPCS: the type safety has a gap.</strong> In plain Effect, if you forget to provide a service, TypeScript refuses to compile,
+    because <code>runPromise</code> needs R to be <code>never</code>. But <code>middlewares/effect.ts</code> types the layer as
+    <code>Layer&lt;any, any, any&gt;</code> and casts <code>Effect.runPromise as any</code>.
+    So if you write a new service and <strong>forget to add its <code>.Default</code> to <code>ServiceLayer</code></strong>, it compiles fine
+    and fails <em>at request time</em> with a "Service not found" error, which shows up as a 500.
+    The rule: <strong>new Effect service → add it to <code>utils/layer.ts</code>.</strong>
+  </div>
+
+  <h3>You'll see two styles in spcs-api</h3>
+  <p>The codebase is partway through a migration. Both styles do dependency injection, using different tools:</p>
+  <table class="rules">
+    <tr><th></th><th>Older style (8 files)</th><th>Effect style (9 files)</th></tr>
+    <tr><td>Where</td><td><code>api/v1/internal/stations/service.ts</code>, <code>services/*.service.ts</code></td><td><code>effect-services/*.service.ts</code></td></tr>
+    <tr><td>Declare</td><td><code>@singleton() class … { constructor(@inject(PrismaService) …) }</code></td><td><code>class … extends Effect.Service</code></td></tr>
+    <tr><td>Get it</td><td><code>container.resolve(InternalStationService)</code> (tsyringe)</td><td><code>yield* StationService</code></td></tr>
+    <tr><td>Errors</td><td><code>Result.ok / Result.err</code> (better-result)</td><td>typed E slot</td></tr>
+  </table>
+  <p>Compare <code>api/v1/internal/stations/controller.ts</code> (older) with <code>api/v1/external/[sourceIdentifier]/stations/controller.ts</code> (Effect). They do the same job in the two styles.
+    <strong>Which one new code should use is a team decision.</strong> This is a good, specific question to ask a teammate.</p>
+
+  <div class="callout">
+    <strong>Correction to Lesson 3.</strong> Lesson 3 showed names that aren't in the current code: <code>PrismaService</code>, <code>TemporalService</code>,
+    <code>Context.Tag(…)</code> + <code>AppointmentServiceLive</code>, and <code>namespace Appointment { … AppError … }</code>.
+    The real <code>appointment.service.ts</code> uses <code>yield* PrismaEffect</code> and <code>yield* SmsService</code>, is declared with
+    <code>Effect.Service</code> (its layer is <code>AppointmentService.Default</code>), and defines errors with <code>Data.TaggedError</code>.
+    The ideas in Lesson 3 still hold. The names were wrong.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Practice: Recall</h2>
+  <p>Type your answers without scrolling up. You get two tries.</p>
+
+  <div class="recall" data-answers="never" data-explain="Every requirement has been supplied, so nothing is left on the to-do list.">
+    <label>1. After <code>Effect.provide(MainLayer)</code>, what does the stations program's R slot become?</label>
+    <input type="text" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers="utils/layer.ts|apps/spcs-api/src/utils/layer.ts|src/utils/layer.ts|layer.ts" data-explain="It's the only place the services are put together.">
+    <label>2. You've created <code>HolidayService</code>. Which file must you add <code>HolidayService.Default</code> to? (path under <code>spcs-api/src/</code>)</label>
+    <input type="text" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers="yield* StationService|yield*StationService|const service = yield* StationService" data-explain="Asking for a service by its tag is what adds it to R.">
+    <label>3. In the route handler, write the expression that asks for the station service.</label>
+    <input type="text" placeholder="code…" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers=".Default|Default|StationService.Default" data-explain="Effect.Service generates it. It includes the service's declared dependencies.">
+    <label>4. Which property of an <code>Effect.Service</code> class gives you its ready-made layer?</label>
+    <input type="text" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Quiz</h2>
+  <div class="quiz" data-quiz>
+
+    <div class="quiz-question">
+      <p>1. In one sentence, what's the difference between a service and a layer?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">A service runs on the server; a layer runs inside the browser</div>
+        <div class="quiz-option" data-correct="false">A service holds the types; a layer holds the actual function code</div>
+        <div class="quiz-option" data-correct="true">A service is what you use; a layer is the recipe that builds it</div>
+        <div class="quiz-option" data-correct="false">A service is for reading data; a layer is for writing the data</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>2. A program's type is <code>Effect&lt;Station[], PrismaFindError, StationService&gt;</code>. What does the third slot tell you?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="true">It can't run until a StationService is supplied to it</div>
+        <div class="quiz-option" data-correct="false">It returns a StationService object when it succeeds</div>
+        <div class="quiz-option" data-correct="false">It may fail with an error named StationService</div>
+        <div class="quiz-option" data-correct="false">It was written inside the StationService file</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>3. You add <code>HolidayService</code>, use it in a route, but forget to add it to <code>utils/layer.ts</code>. What happens in SPCS?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">TypeScript shows an error and the build refuses to start</div>
+        <div class="quiz-option" data-correct="false">Effect quietly builds a fresh copy of the service for you</div>
+        <div class="quiz-option" data-correct="false">The route returns 200 with an empty list instead of data</div>
+        <div class="quiz-option" data-correct="true">It compiles, then fails when a request hits that route</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>4. Why does <code>const prisma = yield* PrismaEffect</code> sit at the top of the service rather than inside each function?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Prisma refuses to run inside nested generator functions</div>
+        <div class="quiz-option" data-correct="true">It runs once at build time, and every function reuses it</div>
+        <div class="quiz-option" data-correct="false">It makes each database query run inside one transaction</div>
+        <div class="quiz-option" data-correct="false">TypeScript can only infer types for top-level variables</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>5. In the stations route, <code>service.listStations</code> fails with a Prisma error. Which line turns that into the HTTP response?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">rootApp.onError in index.ts catches the thrown error</div>
+        <div class="quiz-option" data-correct="false">Effect.provide(layer) inside the effect middleware</div>
+        <div class="quiz-option" data-correct="true">The onFailure callback passed to c.get('effect').run</div>
+        <div class="quiz-option" data-correct="false">The catchTag call inside the StationService file</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-score"></div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Try It in the Real Codebase (10 min)</h2>
+  <ol>
+    <li><strong>Trace one more route.</strong> Open <code>api/v1/internal/appointments/controller.ts</code> and pick any <code>c.get('effect').run</code>. Which service does its program <code>yield*</code>? Which functions does it call? What do <code>onSuccess</code> and <code>onFailure</code> return?</li>
+    <li><strong>Read the dependency list.</strong> Open <code>effect-services/patient.service.ts</code>. Which services does it ask for at the top? Then explain why <code>layer.ts</code> uses <code>provideMerge(PatientService.Default)</code> rather than putting it in <code>mergeAll</code>. (Hint: who needs PatientService?)</li>
+    <li><strong>Spot the bug 🐞.</strong> In <code>api/v1/external/[sourceIdentifier]/stations/controller.ts</code>, look at the <code>c.req.param(…)</code> call. Then look at how <code>api/v1/external/controller.ts</code> mounts that router (the <code>/:…/stations</code> line). Compare the two names. What value does <code>sourceSlug</code> get? Check with a teammate before you fix it. Finding this yourself is exactly what the mission is about.</li>
+  </ol>
+
+  <div class="callout">
+    <strong>Primary source:</strong>
+    <a href="https://effect.website/docs/requirements-management/services/" target="_blank">Effect — Managing Services</a>, then
+    <a href="https://effect.website/docs/requirements-management/layers/" target="_blank">Effect — Managing Layers</a>
+    (read "Creating Layers", "Combining Layers" and "Simplifying Service Definitions with Effect.Service").
+    SPCS uses Effect <strong>v3</strong> (<code>effect ^3.19</code>), so read the v3 docs. The site also has v4 pages, and those differ.
+  </div>
+
+  <p>Quick reference: <a href="../reference/effect-services-layers.html">Services &amp; Layers cheat sheet</a> · <a href="../reference/glossary.html">Glossary</a></p>
+
+  <div class="ask-me">
+    <strong>Stuck on something?</strong> Ask your teacher (Claude Code) right now.
+    Good questions: <em>"Help me write a tiny HolidayService and wire it into layer.ts."</em> ·
+    <em>"What does Effect.mapBoth do?"</em> · <em>"How would I write a test with a fake StationService?"</em>
+  </div>
+
+  <div class="lesson-nav">
+    <a href="0004-tanstack-router-file-to-url.html">← Lesson 4: From URL to File</a>
+    <span style="color:var(--muted)">Next: Search Params</span>
+  </div>
+
+</main>
+</body>
+</html>

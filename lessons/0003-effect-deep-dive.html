@@ -17,6 +17,14 @@
     <span class="lesson-time">~35 min</span>
   </div>
 
+  <div class="callout warn">
+    <strong>Correction (see <a href="0005-services-and-layers.html">Lesson 5</a>):</strong> some names in this lesson don't match the current code.
+    The real <code>appointment.service.ts</code> uses <code>yield* PrismaEffect</code> and <code>yield* SmsService</code>
+    (there is no <code>PrismaService</code>, <code>TemporalService</code> or <code>CustomerMessagingService</code> here). It is declared with
+    <code>Effect.Service</code> (its layer is <code>AppointmentService.Default</code>, not <code>Context.Tag</code> + <code>AppointmentServiceLive</code>), and its errors use
+    <code>Data.TaggedError</code>, not <code>namespace Appointment { … AppError … }</code>. The A/E/R, <code>Effect.gen</code> and <code>yield*</code> ideas are correct.
+  </div>
+
   <h1>Effect: What It Is and Why It Exists</h1>
   <p><strong>The library that powers all business logic in spcs-api — explained from the ground up.</strong></p>
   <p style="color:var(--muted); font-size:0.9rem;">
@@ -417,7 +425,7 @@ HTTP Request
 
   <div class="lesson-nav">
     <a href="0002-data-flow-in-react.html">← Lesson 2: Data Flow in React</a>
-    <a href="0004-tanstack-router.html">Next: TanStack Router →</a>
+    <a href="0004-tanstack-router-file-to-url.html">Next: TanStack Router →</a>
   </div>
 
 </main>

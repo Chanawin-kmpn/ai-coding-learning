@@ -13,6 +13,10 @@
   Official React docs. Use for: components, hooks, state, effects.
 - [TanStack Router docs](https://tanstack.com/router/latest/docs/framework/react/overview)
   Use for: file-based routing, loaders, search params in spcs-web.
+- [TanStack Router — Routing Concepts](https://tanstack.com/router/latest/docs/framework/react/routing/routing-concepts)
+  Primary source for Lesson 4. Use for: root, index, layout and pathless routes, and excluding files with the `-` prefix.
+- [TanStack Router — File Naming Conventions](https://tanstack.com/router/latest/docs/framework/react/routing/file-naming-conventions)
+  One table of every filename token (`__root`, `index`, `route`, `_`, `-`, `$`, `()`). Use for: decoding any file in `src/routes/`.
 - [TanStack Query docs](https://tanstack.com/query/latest/docs/framework/react/overview)
   Use for: data fetching, caching, mutations in spcs-web.
 
@@ -27,6 +31,10 @@
 ### Effect (Functional TypeScript)
 - [Effect docs](https://effect.website/docs/getting-started/introduction/)
   Advanced library for composing async/error-prone code. Use for: understanding how the API layer handles errors and async pipelines.
+- [Effect — Managing Services (v3)](https://effect.website/docs/requirements-management/services/) and [Managing Layers (v3)](https://effect.website/docs/requirements-management/layers/)
+  Primary sources for Lesson 5. Use for: Context.Tag, the R slot, Effect.provide, Layer combinators, and Effect.Service with `.Default`. SPCS uses Effect v3, so avoid the /docs/v4 pages.
+- [Effect — Layer Memoization](https://effect.website/docs/requirements-management/layer-memoization/)
+  Use for: why a layer (e.g. the one Prisma client) is built once and shared.
 - [Effect crash course (YouTube, Michael Arnaldi)](https://www.youtube.com/watch?v=PxIBWjiv3og)
   Best introductory video. Use for: getting mental model before reading code.
 

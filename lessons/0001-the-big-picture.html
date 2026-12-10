@@ -291,10 +291,10 @@
 
   <div class="callout tip">
     <strong>The levels:</strong>
-    <strong style="color:#991b1b">Never heard</strong> = brand new to me &nbsp;|&nbsp;
-    <strong style="color:#92400e">Heard of it</strong> = I know the name &nbsp;|&nbsp;
-    <strong style="color:#1e40af">Used it</strong> = I've written some code with it &nbsp;|&nbsp;
-    <strong style="color:#166534">Fluent</strong> = I understand it well
+    <strong style="color:var(--lvl-new)">Never heard</strong> = brand new to me &nbsp;|&nbsp;
+    <strong style="color:var(--lvl-heard)">Heard of it</strong> = I know the name &nbsp;|&nbsp;
+    <strong style="color:var(--lvl-used)">Used it</strong> = I've written some code with it &nbsp;|&nbsp;
+    <strong style="color:var(--lvl-fluent)">Fluent</strong> = I understand it well
   </div>
 
   <table class="self-assess" id="assess-table">
@@ -473,13 +473,13 @@ function updateSummary() {
 
   let msg = "";
   if (counts.new.length > 0)
-    msg += `<strong style="color:#991b1b">Never heard (${counts.new.length}):</strong> ${counts.new.join(", ")}.<br>`;
+    msg += `<strong style="color:var(--lvl-new)">Never heard (${counts.new.length}):</strong> ${counts.new.join(", ")}.<br>`;
   if (counts.heard.length > 0)
-    msg += `<strong style="color:#92400e">Heard of it (${counts.heard.length}):</strong> ${counts.heard.join(", ")}.<br>`;
+    msg += `<strong style="color:var(--lvl-heard)">Heard of it (${counts.heard.length}):</strong> ${counts.heard.join(", ")}.<br>`;
   if (counts.used.length > 0)
-    msg += `<strong style="color:#1e40af">Used it (${counts.used.length}):</strong> ${counts.used.join(", ")}.<br>`;
+    msg += `<strong style="color:var(--lvl-used)">Used it (${counts.used.length}):</strong> ${counts.used.join(", ")}.<br>`;
   if (counts.fluent.length > 0)
-    msg += `<strong style="color:#166534">Fluent (${counts.fluent.length}):</strong> ${counts.fluent.join(", ")}.`;
+    msg += `<strong style="color:var(--lvl-fluent)">Fluent (${counts.fluent.length}):</strong> ${counts.fluent.join(", ")}.`;
 
   text.innerHTML = msg + `<br><br>Tell your teacher (Claude) this list — they'll design the next lesson around your biggest gaps.`;
 }

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4 — TanStack Router: From URL to File</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="../assets/quiz.js" defer></script>
+</head>
+<body>
+<main>
+
+  <div class="lesson-meta">
+    <span class="lesson-num">Lesson 04</span>
+    <span class="lesson-tag">TanStack Router</span>
+    <span class="lesson-tag">Frontend</span>
+    <span class="lesson-time">~20 min</span>
+  </div>
+
+  <h1>From URL to File</h1>
+  <p><strong>Given any page in SPCS, find the file that renders it, and the layouts and guards that wrap it.</strong></p>
+  <p style="color:var(--muted); font-size:0.9rem;">
+    Real folder used in this lesson: <code>apps/spcs-web/src/routes/</code>.
+    The skill: when a PM says "the Stations page is broken", you open the right file in under 30 seconds,
+    and you know whether the bug could be in a layout above it.
+  </p>
+
+  <!-- ============================================================ -->
+  <div class="warmup" data-quiz>
+    <h3>Warm-up: from earlier lessons (no peeking)</h3>
+    <p style="font-size:0.9rem; color:var(--muted)">Pulling something back from memory after a gap makes it stick much better than re-reading it.</p>
+
+    <div class="quiz-question" data-explain="Server data comes from useQuery (Lesson 2). useState is for local UI state.">
+      <p>A page shows a list of patients loaded from the API. Which hook should own that list?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">useState in the table component itself</div>
+        <div class="quiz-option" data-correct="true">useQuery in the page or route component</div>
+        <div class="quiz-option" data-correct="false">useEffect that copies props into state</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-explain="E is the error slot (Lesson 3). A is success, R is requirements.">
+      <p>In <code>Effect.Effect&lt;A, E, R&gt;</code>, which slot lists the ways it can fail?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">A, the first slot</div>
+        <div class="quiz-option" data-correct="false">R, the third slot</div>
+        <div class="quiz-option" data-correct="true">E, the second slot</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Big Idea: The Folder Is the Map</h2>
+
+  <p>spcs-web uses <em>file-based routing</em>. Nobody writes a list of URLs by hand. The folder structure under
+    <code>src/routes/</code> <em>is</em> the list of URLs. A build plugin reads the folders and writes
+    <code>src/routeTree.gen.ts</code>, the route tree the app actually runs.
+    <sup class="cite"><a href="https://tanstack.com/router/latest/docs/framework/react/routing/routing-concepts" target="_blank">[docs]</a></sup></p>
+
+  <div class="callout warn">
+    <strong>Never edit <code>routeTree.gen.ts</code>.</strong> Its own header says: <em>"You should NOT make any changes in this file as it will be overwritten."</em>
+    It is still useful to <em>read</em>, though. More on that below.
+  </div>
+
+  <p>You only need <strong>six naming rules</strong> to read the whole folder:
+    <sup class="cite"><a href="https://tanstack.com/router/latest/docs/framework/react/routing/file-naming-conventions" target="_blank">[naming conventions]</a></sup></p>
+
+  <table class="rules">
+    <tr><th>You see</th><th>It means</th><th>SPCS example</th></tr>
+    <tr>
+      <td><code>folder/</code></td>
+      <td>A URL segment</td>
+      <td><code>settings/</code> → <code>/settings/…</code></td>
+    </tr>
+    <tr>
+      <td><code>index.tsx</code></td>
+      <td>The page at exactly that folder's URL</td>
+      <td><code>settings/stations/index.tsx</code> → <code>/settings/stations</code></td>
+    </tr>
+    <tr>
+      <td><code>name.tsx</code></td>
+      <td>A page whose last segment is the file name</td>
+      <td><code>users/internal.tsx</code> → <code>/…/users/internal</code></td>
+    </tr>
+    <tr>
+      <td><code>route.tsx</code></td>
+      <td>The <strong>layout</strong> for that folder. It wraps every page below it</td>
+      <td><code>_sidebar/route.tsx</code> (the sidebar)</td>
+    </tr>
+    <tr>
+      <td><code>_name</code></td>
+      <td><strong>Pathless</strong>: it does <em>not</em> appear in the URL</td>
+      <td><code>_auth</code>, <code>_noauth</code>, <code>_sidebar</code></td>
+    </tr>
+    <tr>
+      <td><code>-name</code></td>
+      <td><strong>Ignored</strong>: not a route, just code kept next to the page</td>
+      <td><code>-components/</code>, <code>-form-schema.ts</code></td>
+    </tr>
+  </table>
+
+  <p>Plus one special file: <code>__root.tsx</code> (two underscores). The docs say it is <em>"always matched"</em> and its component is <em>"always rendered"</em>.
+    In SPCS it builds the <code>&lt;html&gt;</code> shell, the toast container and the devtools.</p>
+
+  <!-- ============================================================ -->
+  <h2>The Real SPCS Map</h2>
+
+  <p>Here is <code>apps/spcs-web/src/routes/</code>. <span style="color:var(--accent)">Blue</span> is the URL you get,
+    <span style="color:var(--warning); font-weight:700">orange</span> is a layout, and <span style="color:var(--muted)">grey</span> is ignored.</p>
+
+<div class="tree">routes/
+├── <span class="layout">__root.tsx</span>                       always rendered: html shell, toasts
+├── index.tsx                        <span class="url">/</span>  (redirects to /appointment/health-check)
+├── _noauth/
+│   └── login/index.tsx              <span class="url">/login</span>
+└── _auth/                           no route.tsx here: just a folder name
+    ├── reset-password/index.tsx     <span class="url">/reset-password</span>   (no sidebar)
+    └── _sidebar/
+        ├── <span class="layout">route.tsx</span>                    login check + sidebar + &lt;Outlet /&gt;
+        ├── packages/index.tsx       <span class="url">/packages</span>
+        ├── appointment/
+        │   ├── <span class="skip">-components/</span>             <span class="skip">ignored</span>
+        │   ├── health-check/index.tsx   <span class="url">/appointment/health-check</span>
+        │   ├── telemed/index.tsx        <span class="url">/appointment/telemed</span>
+        │   └── follow-up/index.tsx      <span class="url">/appointment/follow-up</span>
+        ├── settings/
+        │   ├── sources/index.tsx        <span class="url">/settings/sources</span>
+        │   ├── stations/index.tsx       <span class="url">/settings/stations</span>
+        │   └── working-hours/index.tsx  <span class="url">/settings/working-hours</span>
+        └── account-management/users/
+            ├── internal.tsx             <span class="url">/account-management/users/internal</span>
+            ├── external.tsx             <span class="url">/account-management/users/external</span>
+            └── patients/
+                ├── <span class="skip">-components/  -data.ts  -form-schema.ts</span>
+                └── index.tsx            <span class="url">/account-management/users/patients</span></div>
+
+  <p><strong>The method:</strong> to go from URL to file, write down the URL segments, then slot the <code>_folders</code> back in between them.
+    <code>/settings/stations</code> → <code>_auth/_sidebar/</code> + <code>settings/stations/</code> + <code>index.tsx</code>.</p>
+
+  <!-- ============================================================ -->
+  <h2>Layouts: Where the Sidebar Comes From</h2>
+
+  <p>Here is the whole of <code>_auth/_sidebar/route.tsx</code>, with imports trimmed:</p>
+
+<pre><code>export const Route = createFileRoute('/_auth/_sidebar')({
+  component: SidebarLayout,
+  async beforeLoad() {                       // ① runs BEFORE any page below loads
+    const data = await guard.authGuard()     //    not logged in? → redirected away
+    return data                              //    logged in? → data goes into route context
+  },
+})
+
+function SidebarLayout() {
+  const { auth } = Route.useRouteContext()   // ② reads what beforeLoad returned
+  …
+  return (
+    &lt;SidebarProvider&gt;
+      &lt;AppSidebar role={auth.user.userInternal.role} … /&gt;
+      &lt;SidebarInset&gt;
+        &lt;Outlet /&gt;                            {/* ③ the child page renders HERE */}
+      &lt;/SidebarInset&gt;
+    &lt;/SidebarProvider&gt;
+  )
+}</code></pre>
+
+  <p>Three things to notice:</p>
+  <ol>
+    <li><strong><code>beforeLoad</code></strong> is a function the router runs before the route loads. A layout's <code>beforeLoad</code> protects <em>every</em> page nested under it, so <code>/packages</code>, <code>/settings/stations</code> and the rest all get the login check for free.</li>
+    <li><strong>Route context</strong>: whatever <code>beforeLoad</code> returns, the component can read with <code>Route.useRouteContext()</code>. This is another way data gets into a component, besides props and <code>useQuery</code> from Lesson 2.</li>
+    <li><strong><code>&lt;Outlet /&gt;</code></strong> is the hole the layout leaves for its child page. Open <code>/settings/stations</code> and the router renders <code>__root</code> → <code>SidebarLayout</code> → (in the Outlet) the Stations page.</li>
+  </ol>
+
+  <div class="callout">
+    <strong>The trap: <code>_auth</code> does not protect anything.</strong>
+    It is only a folder name. It has no <code>route.tsx</code>, so it has no <code>beforeLoad</code>.
+    You can check this in <code>routeTree.gen.ts</code>: the route <code>'/_auth/_sidebar'</code> has
+    <code>getParentRoute: () =&gt; rootRouteImport</code>, so its parent is the root, with no <code>_auth</code> step in between.
+    That is why <code>reset-password/index.tsx</code> and <code>login/index.tsx</code> each have <strong>their own</strong> <code>beforeLoad</code>.
+    The protection is in the code, not in the folder name.
+  </div>
+
+  <p>Pages can add stricter checks of their own. <code>patients/index.tsx</code> has
+    <code>beforeLoad() { await guard.permissionGuard(['patient.users.view']) }</code>.
+    The layout checks that you are logged in. The page checks that you are allowed to view patients.</p>
+
+  <!-- ============================================================ -->
+  <h2>Practice: Find the File</h2>
+  <p>Type your answer. Paths are relative to <code>src/routes/</code>. You get two tries before the answer is shown. Don't scroll up to the map.</p>
+
+  <div class="recall" data-answers="_auth/_sidebar/settings/working-hours/index.tsx">
+    <label>1. A PM says the <code>/settings/working-hours</code> page is broken. Which file renders it?</label>
+    <input type="text" placeholder="e.g. folder/folder/file.tsx" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers="_noauth/login/index.tsx">
+    <label>2. Which file renders <code>/login</code>?</label>
+    <input type="text" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers="/account-management/users/external|account-management/users/external|/account-management/users/external/" data-explain="The file name external.tsx becomes the last segment, and _auth/_sidebar disappear.">
+    <label>3. Which URL does <code>_auth/_sidebar/account-management/users/external.tsx</code> serve?</label>
+    <input type="text" placeholder="/…" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers="_auth/_sidebar/route.tsx" data-explain="The layout's beforeLoad covers every page under _sidebar.">
+    <label>4. Which file runs the "are you logged in?" check for <code>/packages</code>?</label>
+    <input type="text" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall" data-answers="none|no url|nothing|n/a|-" data-explain="Anything starting with - is left out of the route tree.">
+    <label>5. Which URL does <code>_auth/_sidebar/appointment/-components/table-cell.tsx</code> serve? (Type <em>none</em> if it serves no URL.)</label>
+    <input type="text" autocomplete="off"><button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Quiz</h2>
+  <div class="quiz" data-quiz>
+
+    <div class="quiz-question">
+      <p>1. A user opens <code>/reset-password</code>. Do they see the sidebar?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Yes, because the file lives inside the _auth folder</div>
+        <div class="quiz-option" data-correct="true">No, because the file is not inside the _sidebar folder</div>
+        <div class="quiz-option" data-correct="false">Yes, because __root.tsx always renders the sidebar</div>
+        <div class="quiz-option" data-correct="false">No, because index.tsx files never render any layout</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>2. You must add a new page at <code>/settings/holidays</code>, with the sidebar and the login check. Where do you create it?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false"><code>_noauth/_sidebar/settings/holidays/index.tsx</code></div>
+        <div class="quiz-option" data-correct="false"><code>_auth/_sidebar/settings/-holidays/index.tsx</code></div>
+        <div class="quiz-option" data-correct="false"><code>_auth/settings/_sidebar/holidays/index.tsx</code></div>
+        <div class="quiz-option" data-correct="true"><code>_auth/_sidebar/settings/holidays/index.tsx</code></div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>3. In <code>_sidebar/route.tsx</code>, where does the current page's content appear on screen?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="true">Wherever the layout places its &lt;Outlet /&gt; element</div>
+        <div class="quiz-option" data-correct="false">Wherever the layout places its &lt;AppSidebar&gt; element</div>
+        <div class="quiz-option" data-correct="false">Below the layout, appended by the root route file</div>
+        <div class="quiz-option" data-correct="false">Inside the beforeLoad function, before rendering</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>4. A teammate deletes <code>_sidebar/route.tsx</code>'s <code>beforeLoad</code>. What happens to <code>/packages</code>?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Nothing changes, since the _auth folder still guards it</div>
+        <div class="quiz-option" data-correct="false">The page breaks, since every route requires a beforeLoad</div>
+        <div class="quiz-option" data-correct="true">Logged-out users can reach it unless the page checks itself</div>
+        <div class="quiz-option" data-correct="false">The URL changes, since beforeLoad defines the route path</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question">
+      <p>5. You renamed a route folder and TypeScript now complains inside <code>routeTree.gen.ts</code>. What should you do?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Fix the import paths inside routeTree.gen.ts by hand</div>
+        <div class="quiz-option" data-correct="true">Run the dev server so the plugin regenerates the file</div>
+        <div class="quiz-option" data-correct="false">Delete routeTree.gen.ts and write a new one yourself</div>
+        <div class="quiz-option" data-correct="false">Add a // @ts-ignore comment above each broken line</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-score"></div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Try It in the Real Codebase (5 min)</h2>
+  <ol>
+    <li>Run spcs-web, open the <strong>TanStack Router</strong> tab in the devtools (bottom-right; they are set up in <code>__root.tsx</code>) and go to <code>/settings/stations</code>. Find the list of matched routes. Does it match the three layers you predicted: root, then <code>_sidebar</code>, then the page?</li>
+    <li>Open <code>routeTree.gen.ts</code> and search for <code>'/_auth/reset-password/'</code>. What is its <code>getParentRoute</code>? Why does that explain the missing sidebar?</li>
+    <li>Open <code>_noauth/login/index.tsx</code>. Its <code>beforeLoad</code> calls <code>guard.noAuthGuard()</code>. Predict what that does, then open <code>src/lib/auth.tsx</code> to check.</li>
+  </ol>
+
+  <div class="callout tip">
+    <strong>Coming next:</strong> you'll see <code>validateSearch</code> and <code>Route.useSearch()</code> in nearly every page file.
+    That is <em>search params</em>: the <code>?gender=male&amp;page=2</code> part of the URL, checked with Zod. That comes in Lesson 6.
+  </div>
+
+  <div class="callout">
+    <strong>Primary source:</strong>
+    <a href="https://tanstack.com/router/latest/docs/framework/react/routing/routing-concepts" target="_blank">TanStack Router — Routing Concepts</a>.
+    Read "The Root Route", "Index Routes", "Layout Routes", "Pathless Layout Routes" and "Excluding Files and Folders from Routes".
+    Skip the dynamic <code>$param</code> sections for now, because SPCS doesn't use them yet.
+    Keep the <a href="https://tanstack.com/router/latest/docs/framework/react/routing/file-naming-conventions" target="_blank">file naming conventions</a> table bookmarked.
+  </div>
+
+  <p>Quick reference for this lesson: <a href="../reference/tanstack-router.html">TanStack Router cheat sheet</a> · <a href="../reference/glossary.html">Glossary</a></p>
+
+  <div class="ask-me">
+    <strong>Stuck on something?</strong> Ask your teacher (Claude Code) right now.
+    Good questions: <em>"Walk me through what happens, in order, when I open /packages while logged out."</em> or
+    <em>"What's the difference between beforeLoad and loader?"</em>
+  </div>
+
+  <div class="lesson-nav">
+    <a href="0003-effect-deep-dive.html">← Lesson 3: Effect</a>
+    <a href="0005-services-and-layers.html">Next: Services &amp; Layers →</a>
+  </div>
+
+</main>
+</body>
+</html>
