@@ -371,3 +371,9 @@ sup.cite a { font-size: 0.7rem; font-family: var(--font-mono); }
 /* ---- Dark-mode details ---- */
 ::selection { background: rgba(122, 162, 255, 0.35); }
 a:visited { color: #b4a7ff; }
+
+/* ---- Reveal: try first, then open (<details class="reveal">) ---- */
+.reveal { border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 1.1rem; margin: 0.75rem 0; background: var(--surface); }
+.reveal summary { cursor: pointer; color: var(--accent); font-size: 0.95rem; }
+.reveal[open] summary { margin-bottom: 0.5rem; }
+.rules code, .reveal code, li code, p code { overflow-wrap: anywhere; }

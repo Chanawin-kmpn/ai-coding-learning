@@ -60,6 +60,16 @@
 - [OpenTelemetry concepts](https://opentelemetry.io/docs/concepts/)
   Use for: understanding traces, metrics, and logs in the codebase.
 
+### Planning & Design Docs
+- [Design Docs at Google (Malte Ubl)](https://www.industrialempathy.com/posts/design-docs-at-google/)
+  Primary source for Lesson 7. Use for: context and scope, non-goals, trade-offs, and when not to write a doc.
+- [Shape Up, chapter 6: Write the Pitch (Ryan Singer)](https://basecamp.com/shapeup/1.5-chapter-06)
+  Use for: the PM brief.
+- [git grep docs](https://git-scm.com/docs/git-grep)
+  Use for: searching `origin/main` without changing your checkout.
+- [DLA Piper: Data protection laws in Thailand](https://www.dlapiperdataprotection.com/index.html?t=law&c=TH)
+  A law-firm summary, not the PDPA text. Use for: knowing which questions to ask legal.
+
 ## Wisdom (Communities)
 
 - [TypeScript Discord](https://discord.com/invite/typescript)

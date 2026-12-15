@@ -59,3 +59,11 @@
   PrismaService (not PrismaEffect) from @api/spcs/database/effect.
   Older tsyringe services in api/v1/*/service.ts + services/. Effect v3.
 - Reference docs: reference/effect-services-layers.html
+
+## Challenge track (updated 2026-12-15)
+- Lesson 6 = Challenge 0. Lesson 7 = Challenge 1 part 1 (findings). Quiz results for Lessons 4-7 not yet reported.
+- Next: review the user's findings page (check evidence against the repo, play the PM), then Lesson 8 = PM brief, then Lesson 9 = technical design. Templates: reference/feature-docs.html
+- Search params (item 6 in the planned path) is still pending.
+- The D: checkout of SPCS is far behind (7,663 commits on 2026-12-15) and has no prescription code. Read `origin/main` with git grep / git show after a fetch. Don't change the user's checkout.
+- There is now an apps/customer-web, where customers see prescriptions. Older notes listing only spcs-web, spcs-api and thaipost-web are out of date.
+- Finding: external GET /:appointmentId/result already returns name, indication, dosage, cautions and status. The Challenge 2 endpoint probably duplicates it. The user finds this in Lesson 7.

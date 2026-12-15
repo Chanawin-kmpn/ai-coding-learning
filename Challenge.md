@@ -57,7 +57,7 @@ Why this feature fits:
 ### Will your technical skills really improve? Yes, if you do the work.
 
 1. **Real code, real stakes.** Everything happens in the SPCS repo.
-2. **Each challenge builds on the last.** The Effect service from Challenge 1 is tested in Challenge 4, wraps the AI in Challenge 5, streams in Challenge 6 and is secured in Challenge 7.
+2. **Each challenge builds on the last.** The design from Challenge 1 is built in Challenge 2, tested in Challenge 4, wraps the AI in Challenge 5, streams in Challenge 6 and is secured in Challenge 7.
 3. **A clear "Done when" for every challenge.**
 4. **Struggle on purpose.** Some challenges (streaming, pgvector) have no step-by-step recipe in the repo.
 5. **Explaining is part of the task.** Design docs, PR descriptions and the ADR make you put your understanding into words.
@@ -68,7 +68,7 @@ Why this feature fits:
 |---|---|
 | "I'm not sure which layer this bug is in." | You can trace it: a Jaeger trace, the network tab, or the logs show the layer. |
 | "Database design: I don't have the mental model." | You've designed, migrated and defended a schema, including an advanced extension. |
-| "I can't turn PM requirements into code." | You've written a design doc that does exactly that. |
+| "I can't turn PM requirements into code." | You've written a PM brief and a technical design, then built from them. |
 | "I've only heard of Effect." | You've written services, errors, layers, retries and streams with it. |
 | "AI integration is a black box." | You've built every part yourself: the call, the stream, the tools, retrieval, evals and safety. |
 | "I need teammates to explain things." | Teammates come to you about streaming, testing and AI in SPCS. |
@@ -108,65 +108,85 @@ Draw a data-flow diagram: HTTP request → Hono middleware chain → Effect runn
 
 ---
 
-## Challenge 1: Add an external prescription-summary endpoint ★★★
+## Challenge 1: Investigate, then write the docs ★★
 
 **Where:**
+- Two markdown files in your notes: a PM brief and a technical design. Optionally share them with the team.
+- Read only, no production code yet:
+  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts`
+  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/schema.ts`
+  - `apps/spcs-api/database/prisma/models/prescription.prisma`
+  - `apps/customer-web/src/components/prescription/prescription-panel.tsx` (what the customer sees today)
+
+**Context:** What a customer sees is a product decision, so agree on it before you build it. But a doc written without reading the code is guesswork, so investigate first.
+
+**Task:**
+1. **Investigate** and write down your findings:
+   - What can a customer already see about their prescription? Trace back from the `customer-web` screen to its endpoint, because it may not be in the prescription controller. What is missing?
+   - `PrescriptionMedicine` has an `indication` field. Is it always populated, or can it be `null`? What does that mean for the AI explanation?
+   - The prescription `validUntilAt` is set by a Postgres function `prescription_valid_until_at()`. Where is that function defined, and what does it do?
+2. **Write a one-page PM brief** for "Explain my prescription", in plain language with no code or library names:
+   - The customer problem, and who the feature is for (customer only, or also doctor?)
+   - What the customer will see, including the prescription summary (Challenge 2) and the AI explanation
+   - Goals and non-goals ("never diagnoses", "explains medicines already prescribed" only)
+   - Risks, and anything from your investigation that affects scope
+   - Open questions for the PM and legal (e.g., does PDPA require consent before sending medicine names to a third party?)
+3. **Get feedback** from the PM, or from a teammate playing the PM. Update the brief and record what was decided.
+4. **Write a 1–2 page technical design** based on the agreed brief:
+   - A data-flow diagram covering every layer (Postgres → Prisma → Effect → Hono → SSE → React)
+   - Whether a new summary endpoint is needed, or an existing one can be reused, and why
+   - The data contract: which fields the customer gets, and which are deliberately left out
+   - Exactly which `PrescriptionMedicine` fields leave the system to the AI provider
+   - A cost estimate per explanation (token counts for input + output)
+   - The failure modes (AI timeout, provider error, customer has no medicines)
+
+**You'll learn:**
+- How senior engineers de-risk work before coding.
+- How to write for two audiences: a PM cares about customers, scope and risk; engineers need the technical detail.
+- How to estimate token cost.
+- How to state assumptions explicitly, and find the questions that only the PM, legal, or the team can answer.
+
+**You'll walk away with:** your findings, a PM brief, and a technical design that the team can review.
+
+**How this levels you up:** It turns unknown unknowns into a written list of known unknowns, and gives you practice turning requirements into a technical plan.
+
+**Done when:** a non-engineer can read the brief and explain the feature back to you, an engineer can read the design and explain the data flow back to you, and the scope of the summary endpoint is agreed.
+
+---
+
+## Challenge 2: Build the external prescription-summary endpoint ★★★
+
+**Where:**
+- Your technical design from Challenge 1
 - `apps/spcs-api/src/effect-services/prescription.service.ts`
 - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts`
 - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/schema.ts`
 - `apps/spcs-api/src/utils/layer/index.ts` (to understand where `PrescriptionService` is wired in)
-- `apps/spcs-api/database/prisma/models/prescription.prisma`
 
-**Context:** The internal prescription controller has rich endpoints for pharmacists and doctors. The external (customer-facing) endpoint gives customers access to their own appointments and prescriptions, but currently the customer's view may be limited. You will add a `GET /:prescriptionRefCode/summary` endpoint on the external side, returning a customer-readable view: medicine names, indications, dosage, and prescription status — no internal pricing or fulfillment workflow detail.
+**Context:** The internal prescription controller has rich endpoints for pharmacists and doctors. Here you add a customer-readable view on the external side: `GET /:prescriptionRefCode/summary`. The starting proposal is medicine names, indications, dosage, and prescription status, with no internal pricing or fulfillment workflow detail. **If your agreed design says something different, follow the design.**
+
+**Before you start:** this endpoint is a proposal. If your investigation shows that an existing endpoint already covers it, record that decision in your design. You can still build this one on your personal branch as practice, but don't open a PR that duplicates existing behaviour.
 
 **Task:**
-1. Read the existing external prescription controller and schema to understand what the customer already gets.
-2. Add a `getPrescriptionSummaryForCustomer(prescriptionRefCode, customerId)` method to `PrescriptionService`. It must:
-   - Return only the data a customer should see (no doctor notes, no fulfillment cost breakdown).
+1. Add a `getPrescriptionSummaryForCustomer(prescriptionRefCode, customerId)` method to `PrescriptionService`. It must:
+   - Return only the data agreed in your design (no doctor notes, no fulfillment cost breakdown).
    - Return `Prescription.NotFoundError` if the prescription doesn't belong to this customer.
-3. Add a `GET /:prescriptionRefCode/summary` route to the external controller. Follow the exact pattern of the existing endpoints: `validator('param', ...)`, auth check, `c.get('effect').run(program, { onSuccess, onFailure })`.
-4. Investigate two things and write down your findings:
-   - `PrescriptionMedicine` has an `indication` field. Is this field always populated, or can it be `null`? What does that mean for the AI challenge?
-   - The prescription `validUntilAt` is set by a Postgres function `prescription_valid_until_at()`. Where is that function defined, and what does it do?
+2. Add a `GET /:prescriptionRefCode/summary` route to the external controller. Follow the exact pattern of the existing endpoints: `validator('param', ...)`, auth check, `c.get('effect').run(program, { onSuccess, onFailure })`.
+3. Handle what you found in Challenge 1, such as a missing `indication`.
+4. If building it proves the design wrong, update the design doc and note why. If the change affects what the customer sees, check with the PM again.
 
 **You'll learn:**
 - How to add a method to an existing Effect service.
 - How to separate internal and external views of the same domain model.
 - The `createAppError` pattern for typed domain errors.
-- How OpenFGA authorization is applied per endpoint.
+- How authorization is applied per endpoint.
+- How to turn an agreed design into working code.
 
-**You'll walk away with:** a working API endpoint and the two findings written up.
+**You'll walk away with:** a working API endpoint that matches a design you wrote.
 
-**How this levels you up:** This is the full loop — schema → service method → controller → authorization — in a production codebase. The prescription summary is also the data source for the AI capstone.
+**How this levels you up:** This is the full loop — requirements → design → schema → service method → controller → authorization — in a production codebase. The prescription summary is also the data source for the AI capstone.
 
-**Done when:** a customer can call the endpoint and get their prescription summary; a request for another customer's prescription gets a 403 or 404.
-
----
-
-## Challenge 2: Write the design doc before you write AI code ★★
-
-**Where:** a markdown file in your notes. Optionally share it with the team.
-
-**Task:** Write a 1–2 page design doc for "Explain my prescription". Cover:
-- Goals and non-goals ("never diagnoses", "explains medicines already prescribed" only)
-- Who can use it (customer only, or also doctor?)
-- A data-flow diagram covering every layer (Postgres → Prisma → Effect → Hono → SSE → React)
-- Exactly which `PrescriptionMedicine` fields leave the system to the AI provider
-- A cost estimate per explanation (token counts for input + output)
-- The failure modes (AI timeout, provider error, customer has no medicines)
-- Open questions for the team (e.g., does PDPA require consent before sending medicine names to a third party?)
-
-**You'll learn:**
-- How senior engineers de-risk work before coding.
-- How to estimate token cost.
-- How to state assumptions explicitly.
-- How to find the questions that only the PM, legal, or the team can answer.
-
-**You'll walk away with:** a reviewable document. This is how real features get approved.
-
-**How this levels you up:** A design doc turns unknown unknowns into a written list of known unknowns.
-
-**Done when:** someone who doesn't know the feature can read the doc and explain the data flow back to you.
+**Done when:** a customer can call the endpoint and get their prescription summary; a request for another customer's prescription gets a 403 or 404; and the response matches the design doc.
 
 ---
 
@@ -208,11 +228,11 @@ Questions to answer in comments in your schema file:
 **Where:**
 - `apps/spcs-api/src/effect-services/benefit-policy.service.test.ts` (read this as a reference)
 - `apps/spcs-api/vitest.config.ts` and `apps/spcs-api/vitest.setup.ts`
-- Your `PrescriptionService` changes from Challenge 1
+- Your `PrescriptionService` changes from Challenge 2
 
 **Context:** The repo already has a Vitest config and several service tests (e.g., `benefit-policy.service.test.ts`, `payment-attempt.service.test.ts`). They use `Layer.succeed()` with `vi.fn()` mocks to replace the real Prisma layer. No database needed.
 
-**Task:** Write Vitest tests for the `getPrescriptionSummaryForCustomer` method you added in Challenge 1. Use `Layer.succeed()` to mock out Prisma, following `benefit-policy.service.test.ts` exactly. Cover:
+**Task:** Write Vitest tests for the `getPrescriptionSummaryForCustomer` method you added in Challenge 2. Use `Layer.succeed()` to mock out Prisma, following `benefit-policy.service.test.ts` exactly. Cover:
 - Happy path: customer retrieves their own prescription summary
 - Not found: prescription does not exist → `Prescription.NotFoundError`
 - Forbidden: prescription belongs to a different customer → `Prescription.NotFoundError` (or a dedicated error — you decide, justify it)
@@ -331,7 +351,7 @@ Then add:
 ## Challenge 8: Safety, privacy and compliance ★★★
 
 **Where:**
-- Your design doc from Challenge 2
+- Your PM brief and technical design from Challenge 1
 - Your `AiService`
 - `apps/spcs-api/src/middlewares/wide-event.ts` — how request bodies are logged
 - `apps/spcs-api/src/utils/opentelemetry.ts` — note that `@opentelemetry/auto-instrumentations-node` is used; check if `@opentelemetry/instrumentation-openai` or similar would capture AI payloads automatically
@@ -447,14 +467,14 @@ Write an ADR (Architecture Decision Record): what is still on tsyringe, what the
 
 | Skill | Challenges |
 |---|---|
-| Reading and navigating a production codebase | 0 |
-| Effect (services, layers, errors, streams) | 0, 1, 4, 5, 6 |
+| Reading and navigating a production codebase | 0, 1 |
+| Effect (services, layers, errors, streams) | 0, 2, 4, 5, 6 |
 | Database design and SQL | 3, 9 |
 | AI integration (calls, tools, RAG, evals) | 5, 7, 9, 10 |
 | Data streaming | 6 |
 | Security and authorization (OpenFGA) | 7, 8 |
 | Testing Effect services | 4, 10 |
 | Debugging across layers | 6, 11 |
-| Requirements → design (communication) | 2, 8, Stretch |
+| Requirements → design (communication) | 1, 2, 8, Stretch |
 
 **Suggested order:** 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11. Do Challenge 8 before shipping anything that touches real patient data.
