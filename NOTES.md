@@ -51,6 +51,11 @@
 - Shared components: assets/style.css, assets/quiz.js (MCQ via [data-quiz], free recall via .recall)
 - Reference docs: reference/glossary.html (keep it updated and stick to its terms), reference/tanstack-router.html
 - Lessons 1–3 still use inline quiz scripts. New lessons use assets/quiz.js
-- spcs-api: Effect services in src/effect-services/ (Effect.Service, .Default), wired in src/utils/layer.ts (MainLayer),
-  run via middlewares/effect.ts (c.get('effect').run). Older tsyringe services in api/v1/*/service.ts + services/. Effect v3.
+- spcs-api: Effect services in src/effect-services/ using Context.Service<T, Interface>()('Name') with static readonly layer = Layer.effect(this, make)
+  NOT Effect.Service / .Default — that is WRONG. Run via middlewares/effect.ts (c.get('effect').run()).
+  Layer build: src/utils/layer/index.ts (DomainServiceLayer0/1/2 staged, then MainLayer via ManagedRuntime.make).
+  AppServices union type: src/utils/layer/app-services.ts. Typed errors: middlewares/app-error.ts (createAppError, _tag).
+  Effect functions use Effect.fn('ServiceName.methodName')(function* (...) { ... }).
+  PrismaService (not PrismaEffect) from @api/spcs/database/effect.
+  Older tsyringe services in api/v1/*/service.ts + services/. Effect v3.
 - Reference docs: reference/effect-services-layers.html

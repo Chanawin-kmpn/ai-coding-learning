@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 06 — The Effect Request Lifecycle</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="../assets/quiz.js" defer></script>
+</head>
+<body>
+<main>
+
+  <div class="lesson-meta">
+    <span class="lesson-num">Lesson 06</span>
+    <span class="lesson-tag">Effect</span>
+    <span class="lesson-tag">Architecture</span>
+    <span class="lesson-tag">Backend</span>
+    <span class="lesson-time">~45 min</span>
+  </div>
+
+  <h1>The Effect Request Lifecycle</h1>
+  <p><strong>How does an HTTP request travel from the browser through Hono, Effect, services, Prisma, and back?</strong></p>
+  <p style="color:var(--muted); font-size:0.9rem;">
+    Real files used in this lesson, all under <code>apps/spcs-api/src/</code>:
+    <code>middlewares/effect.ts</code>, <code>middlewares/app-error.ts</code>,
+    <code>utils/layer/index.ts</code>, <code>utils/layer/app-services.ts</code>,
+    and <code>api/v1/internal/providers/[providerSlug]/prescription/controller.ts</code>.
+  </p>
+
+  <!-- ============================================================ -->
+  <div class="warmup" data-quiz>
+    <h3>Warm-up: from earlier lessons</h3>
+
+    <div class="quiz-question" data-explain="yield* is Effect's await — it pauses the generator and unwraps the value (Lesson 3).">
+      <p>What does <code>yield*</code> do inside <code>Effect.gen(function* () { … })</code>?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Throws and catches errors, like a try/catch wrapper block</div>
+        <div class="quiz-option" data-correct="true">Pauses and unwraps an Effect value — like await in async/await</div>
+        <div class="quiz-option" data-correct="false">Returns the value immediately without waiting for it</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question" data-explain="Context.Service with static readonly layer = Layer.effect(this, make) is the real pattern in SPCS (Lesson 5).">
+      <p>In spcs-api, which class does a service like <code>StationService</code> extend?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Effect.Service — the standard Effect library service class</div>
+        <div class="quiz-option" data-correct="true">Context.Service — with a static readonly layer property</div>
+        <div class="quiz-option" data-correct="false">Layer.Service — the layer factory from the Effect library</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+  </div>
+
+  <div class="callout warn">
+    <strong>How to use this lesson:</strong> Read each section, then open the real file in VS Code and find the lines being discussed. The goal is not to memorise — it's to build a mental map so any file in spcs-api stops being a mystery.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>The Five Files You Need to Know</h2>
+
+  <table class="self-assess">
+    <thead><tr><th>File</th><th>Job</th></tr></thead>
+    <tbody>
+      <tr><td><code>src/middlewares/effect.ts</code></td><td>Bridges Hono and Effect — creates the <code>run()</code> function every handler calls</td></tr>
+      <tr><td><code>src/middlewares/app-error.ts</code></td><td>Factory for typed domain errors — turns failures into HTTP responses</td></tr>
+      <tr><td><code>src/utils/layer/index.ts</code></td><td>Wires all services into a single runtime that starts when the server boots</td></tr>
+      <tr><td><code>src/utils/layer/app-services.ts</code></td><td>TypeScript union of every service the runtime provides — the compile-time safety net</td></tr>
+      <tr><td><code>src/api/v1/internal/providers/[providerSlug]/prescription/controller.ts</code></td><td>A real route handler — the pattern every endpoint follows</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ============================================================ -->
+  <h2>Step 1 — The Route Handler (Start Here)</h2>
+
+  <p>Open the prescription controller and look at the <code>GET /</code> handler (around line 62). This is the template every endpoint in spcs-api follows:</p>
+
+<pre><code>// src/api/v1/internal/providers/[providerSlug]/prescription/controller.ts
+
+api.get(
+  '/',
+  response({ … }),                    // 1. OpenAPI docs + response schema
+  validator('query', QuerySchema),    // 2. Validate query params with Zod
+  authInternalWithProvider(…),        // 3. Auth + OpenFGA permission check
+  async (c) => {                      // 4. The actual handler
+
+    // Build a "program" — a description of what to do (not running it yet)
+    const program = Effect.gen(function* () {
+      const userInternal = yield* CurrentUserInternal   // ← from auth context
+      const provider     = yield* CurrentProvider       // ← from auth context
+      const prescriptionService = yield* PrescriptionService  // ← from MainLayer
+
+      return yield* prescriptionService.listPrescriptions(
+        provider.id,
+        userInternal.id,
+        query
+      )
+    })
+
+    // Hand the program to the Effect runner — this is where it actually executes
+    return c.get('effect').run(program, {
+      onSuccess: (value) => c.var.json(200, value),   // ← happy path → HTTP 200
+      onFailure: (error) => c.var.error(error),        // ← any error → HTTP error
+    })
+  }
+)</code></pre>
+
+  <div class="callout">
+    <strong>Key insight:</strong> <code>Effect.gen(function* () { … })</code> does not run immediately. It builds a description of a computation — like writing a recipe before cooking. <code>c.get('effect').run(program, …)</code> is where the cooking happens.
+  </div>
+
+  <p><code>yield* CurrentUserInternal</code> and <code>yield* CurrentProvider</code> come from the <strong>auth middleware</strong>. <code>yield* PrescriptionService</code> comes from <strong>MainLayer</strong>. Two different sources — both injected invisibly by <code>run()</code>.</p>
+
+  <!-- ============================================================ -->
+  <h2>Step 2 — <code>effect.ts</code>: The Bridge Between Hono and Effect</h2>
+
+  <p>Open <code>src/middlewares/effect.ts</code>. The <code>run()</code> method does seven things in sequence:</p>
+
+<pre><code>run: (program, mapper) =>
+  pipe(
+    program,
+    provideAuthContext(c),      // A: inject user identity from auth middleware
+    Effect.mapBoth(mapper),     // B: wrap success → onSuccess(value), failure → onFailure(error)
+    Effect.catch(…),            // C: if onFailure itself throws, convert to a Response
+    withRequestLogContext(c),   // D: attach request.id to all logs and spans
+    Effect.scoped,              // E: manage resource lifecycles (DB connections etc.)
+    withCallerSpan(…),          // F: create an OpenTelemetry span for tracing
+    runtime.runPromise          // G: actually execute the Effect against MainLayer
+  )</code></pre>
+
+  <p>Step <strong>A — <code>provideAuthContext</code></strong> is the most important:</p>
+
+<pre><code>const provideAuthContext =
+  (c: HonoContext) =>
+  &lt;A, E, R&gt;(self: Effect.Effect&lt;A, E, R&gt;) =>
+    Effect.provideContext(self, c.get('authContext') ?? EffectContext.empty())</code></pre>
+
+  <p>The auth middleware ran earlier, verified the JWT, and stored <code>CurrentUserInternal</code> + <code>CurrentProvider</code> in <code>c.authContext</code>. <code>provideAuthContext</code> takes that context and injects it into the program — so <code>yield* CurrentUserInternal</code> inside the handler works.</p>
+
+  <p>Step <strong>G — <code>runtime.runPromise</code></strong> executes the program against <code>MainLayer</code> — the fully assembled service graph. Every <code>yield* SomeService</code> is fulfilled here.</p>
+
+  <!-- ============================================================ -->
+  <h2>Step 3 — <code>app-error.ts</code>: Typed Errors Become HTTP Responses</h2>
+
+  <p>Three reasons <code>createAppError</code> exists instead of plain <code>throw new Error()</code>:</p>
+
+  <p><strong>1. Machine-readable code.</strong> Each error has a <code>_tag</code> string (e.g., <code>'PrescriptionNotFoundError'</code>) — that is what <code>Effect.catchTag('PrescriptionNotFoundError', …)</code> matches on. Plain <code>Error</code> only has an unstructured message.</p>
+
+  <p><strong>2. Self-describing HTTP response.</strong> Each error class owns a <code>response</code> callback that decides what JSON the client sees. That is why the handler can write <code>onFailure: (error) => c.var.error(error)</code> as a one-liner — the error already knows its response.</p>
+
+  <p><strong>3. Service namespace prefix.</strong></p>
+
+<pre><code>// prescription.service.ts
+const AppError = createAppError('Prescription')
+class NotFoundError extends AppError('NotFoundError', { … }) {}
+// _tag = 'PrescriptionNotFoundError'
+
+// appointment.service.ts
+const AppError = createAppError('Appointment')
+class NotFoundError extends AppError('NotFoundError', { … }) {}
+// _tag = 'AppointmentNotFoundError'</code></pre>
+
+  <p>Two services can share the name <code>NotFoundError</code> without colliding because the prefix makes their <code>_tag</code> unique across the whole codebase.</p>
+
+  <!-- ============================================================ -->
+  <h2>Step 4 — <code>layer/index.ts</code>: Why Services Are Added in Stages</h2>
+
+  <p>Open <code>src/utils/layer/index.ts</code>:</p>
+
+<pre><code>const DomainServiceLayer0 = Layer.empty.pipe(
+  Layer.provideMerge(ExternalProgressService.layer)
+)
+const DomainServiceLayer1 = DomainServiceLayer0.pipe(
+  Layer.provideMerge(AppointmentTelemedService.layer),
+  Layer.provideMerge(PackageService.layer),
+  …
+)
+const DomainServiceLayer2 = DomainServiceLayer1.pipe(
+  Layer.provideMerge(AppointmentService.layer),   // depends on CustomerMessagingService
+  Layer.provideMerge(CustomerMessagingService.layer),
+  …
+)</code></pre>
+
+  <p><code>Layer.provideMerge(X)</code> means: "add X to the layer, and X can depend on everything already in the layer." Services must appear <em>after</em> the services they <code>yield*</code> inside their own <code>make</code> function.</p>
+
+  <p><strong>Wrong stage = server crash at boot.</strong> Effect detects missing dependencies when <code>ManagedRuntime.make(MainLayer)</code> runs at startup — not silently mid-request in production. Fail fast is the desired behaviour.</p>
+
+  <div class="callout">
+    <strong>How to know which stage a new service belongs to:</strong> look at which services it <code>yield*</code> in its own <code>make</code>. It must go in a stage <em>after</em> all of those.
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Step 5 — <code>app-services.ts</code>: The Compile-Time Safety Net</h2>
+
+  <p>Open <code>src/utils/layer/app-services.ts</code> — a union of every service the runtime provides:</p>
+
+<pre><code>type AppServices =
+  | AppointmentService
+  | PrescriptionService
+  | PrismaService
+  | TemporalService
+  | … (50+ more)</code></pre>
+
+  <p>In <code>effect.ts</code>, the <code>run()</code> signature constrains the program:</p>
+
+<pre><code>run: &lt;A, E, R extends AppServices | P | Scope.Scope&gt;(
+  program: Effect.Effect&lt;A, E, R&gt;,
+  …
+)</code></pre>
+
+  <p><code>R extends AppServices</code> means: if a handler uses a service not listed in <code>AppServices</code>, TypeScript shows a red underline at the <code>.run()</code> call site — before anything runs.</p>
+
+  <p>Then in <code>layer/index.ts</code> the runtime is created with a <code>satisfies</code> check:</p>
+
+<pre><code>const runtime = ManagedRuntime.make(
+  MainLayer satisfies Layer.Layer&lt;AppServices, unknown, never&gt;
+  // ↑ fails to compile if MainLayer stops providing something in AppServices
+)</code></pre>
+
+  <p>Together: (1) every service a handler needs must be in <code>AppServices</code>, and (2) every service in <code>AppServices</code> must be wired into <code>MainLayer</code>. Miss either and TypeScript errors at compile time.</p>
+
+  <!-- ============================================================ -->
+  <h2>The Complete Data Flow Diagram</h2>
+
+  <p>See also: <a href="../reference/effect-services-layers.html">Effect Services &amp; Layers reference</a> for a quick-reference version of this diagram.</p>
+
+<pre><code>Browser sends GET /v1/internal/providers/abc/prescription
+  │
+  ▼
+Hono router — matches the route
+  │
+  ▼
+effectMiddleware — creates c.get('effect') with run() bound to the app runtime
+  │
+  ▼
+authInternalWithProvider
+  │  1. validates JWT / session
+  │  2. calls OpenFGA: "does this user have list_prescription_access?"
+  │  3. yes → stores CurrentUserInternal + CurrentProvider in c.authContext
+  │  4. no  → returns 401 / 403 immediately (handler never runs)
+  ▼
+validator('query', QuerySchema)
+  │  validates + parses query params with Zod
+  │  if invalid → returns 422 immediately
+  ▼
+Route handler: builds program = Effect.gen(function* () { … })
+  │  — no execution yet, just a description
+  ▼
+c.get('effect').run(program, { onSuccess, onFailure })
+  │
+  │  Inside run():
+  │  ┌────────────────────────────────────────────────────┐
+  │  │ provideAuthContext(c)                               │
+  │  │   injects c.authContext → yield* CurrentUserInternal│
+  │  │                                                     │
+  │  │ runtime.runPromise (executes against MainLayer)     │
+  │  │   yield* PrescriptionService → fulfilled            │
+  │  │   prescriptionService.listPrescriptions() runs      │
+  │  │     yield* PrismaService → fulfilled                │
+  │  │     prisma.prescription.findMany(…) → SQL → rows    │
+  │  │                                                     │
+  │  │ success → onSuccess(value) → Response(200, json)    │
+  │  │ failure → onFailure(error) → error.response json    │
+  │  └────────────────────────────────────────────────────┘
+  │
+  ▼
+Hono sends the Response back to the browser</code></pre>
+
+  <!-- ============================================================ -->
+  <h2>Quiz</h2>
+
+  <p>Five questions matching the five Challenge 0 questions. Answer from memory — the struggle builds storage.</p>
+
+  <div class="quiz" data-quiz>
+
+    <div class="quiz-question"
+         data-explain="provideAuthContext calls Effect.provideContext with c.get('authContext') — the user identity the auth middleware stored on the Hono context.">
+      <p>What does <code>provideAuthContext(c)</code> do inside <code>run()</code>?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Catches unhandled exceptions and converts them to HTTP error responses</div>
+        <div class="quiz-option" data-correct="true">Injects the logged-in user identity into the Effect program's context</div>
+        <div class="quiz-option" data-correct="false">Validates the request body against the OpenAPI response schema</div>
+        <div class="quiz-option" data-correct="false">Provides the Prisma database connection to the running program</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question"
+         data-explain="yield* PrescriptionService in the program's R slot requests it; the runtime (ManagedRuntime.make(MainLayer)) fulfils it. R must extend AppServices.">
+      <p>How does a route handler get <code>PrescriptionService</code>?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Imported at the top of the controller file as a plain module</div>
+        <div class="quiz-option" data-correct="false">Passed as an argument by the Hono middleware before the handler</div>
+        <div class="quiz-option" data-correct="false">Stored on the Hono context by a service-injection middleware</div>
+        <div class="quiz-option" data-correct="true">Requested via <code>yield*</code> in the program and fulfilled from MainLayer</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question"
+         data-explain="Plain Error has no machine-readable code, no HTTP response shape, and no namespace. createAppError adds all three so errors are typed, catchTag-able, and self-describing.">
+      <p>Why does <code>createAppError</code> exist instead of plain <code>throw new Error()</code>?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="true">Gives each failure a typed code, HTTP response, and service namespace</div>
+        <div class="quiz-option" data-correct="false">Wraps plain errors so they can be used inside <code>yield*</code> syntax</div>
+        <div class="quiz-option" data-correct="false">Lets TypeScript infer error types thrown inside Effect.gen blocks</div>
+        <div class="quiz-option" data-correct="false">Automatically retries the request when any error is recoverable</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question"
+         data-explain="Layer.provideMerge adds a service that can depend on everything already in the layer. A service must appear after the services it yield*. Wrong stage = missing dependency = crash at boot (not mid-request).">
+      <p>Why are services added to <code>MainLayer</code> in stages (Layer0 → 1 → 2)?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Controls startup parallelism — later stages boot concurrently for speed</div>
+        <div class="quiz-option" data-correct="false">Sets access control — later stages need higher route permissions</div>
+        <div class="quiz-option" data-correct="true">Services depend on each other; wrong stage causes a boot crash on startup</div>
+        <div class="quiz-option" data-correct="false">Convention only — the stage number has no technical effect at all</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-question"
+         data-explain="AppServices is used as a constraint in run()'s R extends AppServices — a handler using an unlisted service is a compile error. MainLayer satisfies Layer.Layer&lt;AppServices&gt; checks the other direction.">
+      <p>What is the <code>AppServices</code> union type for?</p>
+      <div class="quiz-options">
+        <div class="quiz-option" data-correct="false">Documents available services for developers with no compile effect</div>
+        <div class="quiz-option" data-correct="true">Declares what the runtime provides; unlisted services cause compile errors</div>
+        <div class="quiz-option" data-correct="false">Tells the runtime the initialisation order for services at startup</div>
+        <div class="quiz-option" data-correct="false">Validates service responses match declared return types at runtime</div>
+      </div>
+      <div class="quiz-feedback"></div>
+    </div>
+
+    <div class="quiz-score"></div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>Free Recall Drills</h2>
+
+  <p>Three short-answer drills. Type from memory — you get two attempts before the answer is revealed.</p>
+
+  <div class="recall"
+       data-answers="effect"
+       data-explain="c.set('effect', …) is called in effectMiddleware. Every handler accesses it with c.get('effect').run(…).">
+    <label>What string key on the Hono context stores the Effect runner? (the value you pass to <code>c.get(…)</code>)</label>
+    <input type="text" placeholder="type the key name">
+    <button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall"
+       data-answers="provideAuthContext"
+       data-explain="It calls Effect.provideContext(program, c.get('authContext')) — injecting the logged-in user into the program.">
+    <label>Which function inside <code>run()</code> injects the logged-in user into the Effect program?</label>
+    <input type="text" placeholder="function name">
+    <button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <div class="recall"
+       data-answers="satisfies"
+       data-explain="MainLayer satisfies Layer.Layer&lt;AppServices, unknown, never&gt; — TypeScript checks at compile time that MainLayer actually provides everything in AppServices.">
+    <label>Which TypeScript keyword in <code>layer/index.ts</code> checks that <code>MainLayer</code> provides all of <code>AppServices</code>?</label>
+    <input type="text" placeholder="TypeScript keyword">
+    <button>Check</button>
+    <div class="recall-feedback"></div>
+  </div>
+
+  <!-- ============================================================ -->
+  <h2>"Done When" Checklist</h2>
+
+  <p>Challenge 0 is complete when you can answer each of these out loud without looking at the code:</p>
+  <ol>
+    <li>Is <code>program</code> in a route handler executing immediately, or describing what to do?</li>
+    <li>What does <code>provideAuthContext</code> do, and where does the auth context come from?</li>
+    <li>How does <code>yield* PrescriptionService</code> inside a handler get the actual service?</li>
+    <li>Why does each error class have a <code>_tag</code> that equals its code string?</li>
+    <li>To add a new <code>AiService</code> to the runtime, which three files do you edit in what order?</li>
+  </ol>
+
+  <div class="callout tip">
+    <strong>Answer to #5:</strong>
+    (1) <code>src/effect-services/ai.service.ts</code> — create the service with <code>Context.Service</code> + <code>static readonly layer</code>.
+    (2) <code>src/utils/layer/app-services.ts</code> — add <code>AiService</code> to the union.
+    (3) <code>src/utils/layer/index.ts</code> — wire <code>AiService.layer</code> into the correct stage.
+    TypeScript errors at compile time if you get the stage wrong or skip step 2.
+  </div>
+
+  <!-- ============================================================ -->
+  <div class="callout">
+    <strong>Primary source:</strong>
+    <a href="https://effect.website/docs/requirements-management/services/" target="_blank">Effect docs — Managing Services</a> and
+    <a href="https://effect.website/docs/requirements-management/layers/" target="_blank">Managing Layers</a>.
+    Read both before moving to Challenge 1. These explain Context.Tag, Effect.provide, and Layer combinators — exactly what this lesson used. SPCS runs Effect v3; avoid the /docs/v4 pages.
+  </div>
+
+  <div class="ask-me">
+    <strong>Questions?</strong> Ask your teacher (Claude Code).
+    Good follow-ups: <em>"Show me exactly where onFailure converts an AppError into a JSON response."</em>
+    Or: <em>"Why does Effect.scoped appear in run() — what resource does it manage?"</em>
+  </div>
+
+  <div class="lesson-nav">
+    <a href="0005-services-and-layers.html">← Lesson 5: Services &amp; Layers</a>
+    <a href="0007-challenge-1-prescription-endpoint.html">Next: Challenge 1 →</a>
+  </div>
+
+</main>
+</body>
+</html>
