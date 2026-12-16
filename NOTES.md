@@ -44,6 +44,7 @@
 - Prefers DARK MODE for all lessons. The theme lives in assets/style.css (CSS variables). Never hard-code colors in lessons: use var(--…). Printing switches to a light palette automatically.
 - The user asks for the "why" before the "how" on architecture. Give conceptual depth, with comparisons to things they already know.
 - ACCURACY: Lessons 1 and 3 contained made-up names/paths. Always grep the real repo before citing code.
+- **CODEBASE EXPLORATION RULE (user explicit instruction):** Any time you need to explore or look up code in the SPCS repo, use the Explore subagent — NEVER use Grep/Read/Glob yourself for open-ended codebase searches. Direct file reads (when you know the exact path) are fine.
 
 ## Workspace facts
 - SPCS repo is at D:/Developer/Softnetics/kmc/kmc-spcs (spcs-web, spcs-api, thaipost-web in apps/)
@@ -60,10 +61,25 @@
   Older tsyringe services in api/v1/*/service.ts + services/. Effect v3.
 - Reference docs: reference/effect-services-layers.html
 
-## Challenge track (updated 2026-12-15)
-- Lesson 6 = Challenge 0. Lesson 7 = Challenge 1 part 1 (findings). Quiz results for Lessons 4-7 not yet reported.
-- Next: review the user's findings page (check evidence against the repo, play the PM), then Lesson 8 = PM brief, then Lesson 9 = technical design. Templates: reference/feature-docs.html
+## Challenge track (updated 2026-12-16)
+- Lesson 6 = Challenge 0. Lesson 7 = Challenge 1 investigation. Quiz results for Lessons 4-7 not yet reported.
+- Capstone scope expanded (user request 2026-12-16): include doctor diagnosis + ICD-10 codes alongside medicines so AI can explain "why these medicines were prescribed for this condition". Challenge.md needs updating.
 - Search params (item 6 in the planned path) is still pending.
-- The D: checkout of SPCS is far behind (7,663 commits on 2026-12-15) and has no prescription code. Read `origin/main` with git grep / git show after a fetch. Don't change the user's checkout.
-- There is now an apps/customer-web, where customers see prescriptions. Older notes listing only spcs-web, spcs-api and thaipost-web are out of date.
-- Finding: external GET /:appointmentId/result already returns name, indication, dosage, cautions and status. The Challenge 2 endpoint probably duplicates it. The user finds this in Lesson 7.
+- The D: checkout of SPCS is far behind and has no prescription code. Read via subagent only.
+- There is now an apps/customer-web (customers), spcs-web (staff), spcs-api, temporal-worker, inspector, alloy in apps/.
+
+## Diagnosis data findings (from subagent exploration 2026-12-16)
+- Diagnosis lives in MedicalCertificateHistory model (medical-certificate.prisma):
+  - chiefComplaint, presentIllness, pastHistory, diagnosis (all required String)
+  - summary (required String — doctor's clinical reasoning)
+  - codeIcd10s[] via junction table → CodeIcd10 { code, description } — sortOrder 0 = principal
+- GET /:appointmentId/result ALREADY returns to customers:
+  - telemed.medicalCertificateLatest.diagnosis (doctor's free-text)
+  - telemed.medicalCertificateLatest.codeIcd10s[] (ICD-10 with descriptions)
+  - telemed.medicalCertificateLatest.summary
+  - telemed.prescription.drugs[] (medicines with indication, usage, dosage)
+- PrescriptionService.getPrescription() does NOT fetch diagnosis — would need AppointmentTelemed join
+- Customer UI displays diagnosis text but NOT the ICD-10 codes array (they're in the API response but not rendered)
+- No PDPA consent fields or sensitivity markers found in the external response — diagnosis is treated as standard customer-visible data
+- AppointmentTelemed has chiefComplaint (patient-reported pre-consult) — DIFFERENT from MedicalCertificate.diagnosis (doctor-recorded post-consult). Don't confuse them.
+- Key implication: for AI explanation by refCode, the endpoint needs to also fetch the linked appointment's medical certificate. Prescription service alone is not enough.

@@ -19,12 +19,13 @@
 
 ## The capstone that ties it together
 
-**"Explain my prescription"**: a customer opens their prescription, and an AI assistant streams back a plain-language explanation — what each medicine is for, the dosage, and what to watch out for. It can look up medicine details through tools and refuses to give a diagnosis.
+**"Explain my prescription"**: a customer opens their prescription, and an AI assistant streams back a plain-language explanation — what each medicine is for, the dosage, what to watch out for, and **why the doctor prescribed it**. The AI has access to the doctor's diagnosis and ICD-10 codes so it can connect medicines to the condition being treated. It can look up medicine details through tools and refuses to give a new diagnosis.
 
 Why this feature fits:
 - It passes through **every layer**: Postgres → Prisma → Effect service → Hono → SSE → React.
-- **The prescription domain is fully implemented.** You are building a new capability on top of a real, working domain — not maintaining a stub:
+- **The prescription and diagnosis domains are both fully implemented.** You are building a new capability on top of real, working data — not maintaining stubs:
   - `prescription.prisma` has `PrescriptionMedicine` rows with `name`, `generics`, `indication`, dosage fields.
+  - `medical-certificate.prisma` has `MedicalCertificateHistory` with `diagnosis` (doctor's free-text), `summary` (clinical reasoning), and `codeIcd10s[]` (structured ICD-10 codes — sortOrder 0 = principal diagnosis). These are already returned to customers via `GET /:appointmentId/result`.
   - `prescription.service.ts` is a production-grade Effect service with 15+ typed errors and a state machine.
   - The internal controller at `api/v1/internal/providers/[providerSlug]/prescription/controller.ts` has 27 endpoints.
 - It is a healthcare feature, so the hard parts (authorization, privacy, safety) can't be skipped.
@@ -113,12 +114,12 @@ Draw a data-flow diagram: HTTP request → Hono middleware chain → Effect runn
 **Where:**
 - Two markdown files in your notes: a PM brief and a technical design. Optionally share them with the team.
 - Read only, no production code yet:
-  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/controller.ts` — where customer prescription data is actually served today
+  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/controller.ts` — where customer prescription + diagnosis data is actually served today
   - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/schema.ts` — the response schema: what fields reach the customer
   - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts` — the external prescription controller (read it and notice what is NOT there)
   - `apps/spcs-api/database/prisma/models/prescription.prisma` — the `PrescriptionMedicine` model
-  - `apps/customer-web/src/routes/_app/_authed/user/examination-results/$appointmentId.index.tsx` — the route that renders the prescription panel
-  - `apps/customer-web/src/components/prescription/prescription-panel.tsx` — the UI component
+  - `apps/spcs-api/database/prisma/models/medical-certificate.prisma` — the `MedicalCertificateHistory` model (doctor's diagnosis)
+  - `apps/customer-web/src/routes/_app/_authed/user/examination-results/$appointmentId.index.tsx` — the route that renders both the prescription and the medical certificate today
 
 **Context:** What a customer sees is a product decision, so agree on it before you build it. But a doc written without reading the code is guesswork, so investigate first.
 
@@ -126,26 +127,28 @@ Draw a data-flow diagram: HTTP request → Hono middleware chain → Effect runn
 1. **Investigate** and write down your findings:
    - Open `prescription/controller.ts` and list every route in it. What HTTP methods do they use? Is there any `GET` endpoint? What does that mean for a customer trying to read their prescription by `refCode` today?
    - The prescription data the customer currently sees comes from an **appointment result endpoint**, not the prescription controller. Find that `GET /:appointmentId/result` endpoint in `appointments/controller.ts`. Trace the response schema in `appointments/schema.ts` to find the `drugs` array. Which `PrescriptionMedicine` fields does the customer already receive (name, indication, usage, dosage, pricing)?
+   - In the same response schema, find `telemed.medicalCertificateLatest`. What diagnosis fields does the customer already receive? Look for `diagnosis`, `summary`, and `codeIcd10s`. What is a `codeIcd10` and what does `sortOrder: 0` mean?
    - `PrescriptionMedicine` has an `indication String?` field (the Thai: ข้อบ่งใช้). Is it always populated, or can it be `null`? Find two or three other nullable medicine fields in `prescription.prisma`. What does this mean for an AI that tries to explain the prescription?
    - The prescription `validUntilAt` is set by a Postgres function `prescription_valid_until_at()`. Search the repo for where this function is defined (hint: look inside `database/prisma/migrations/`). What does it return?
    - A customer can only access their prescription today through an appointment (`/:appointmentId/result`). The AI feature needs to fetch data by `prescriptionRefCode` on its own. Does any external endpoint currently serve prescription detail by `refCode`? What does that imply for Challenge 2?
 
 2. **Write a one-page PM brief** for "Explain my prescription", in plain language with no code or library names:
    - The customer problem, and who the feature is for (customer only, or also doctor?)
-   - What the customer will see, including the prescription summary (Challenge 2) and the AI explanation
-   - Goals and non-goals ("never diagnoses", "explains medicines already prescribed" only)
+   - What the customer will see: a plain-language explanation of **why the doctor prescribed these medicines** (the diagnosis context) and **what each medicine does for that condition**
+   - Goals and non-goals ("never gives a new diagnosis", "only explains medicines already prescribed for a confirmed condition")
    - Risks, and anything from your investigation that affects scope
-   - Open questions for the PM and legal (e.g., does PDPA require consent before sending medicine names to a third party?)
+   - Open questions for the PM and legal (e.g., does PDPA require consent before sending diagnosis codes + medicine names to a third party?)
 
 3. **Get feedback** from the PM, or from a teammate playing the PM. Update the brief and record what was decided.
 
 4. **Write a 1–2 page technical design** based on the agreed brief:
    - A data-flow diagram covering every layer (Postgres → Prisma → Effect → Hono → SSE → React)
    - **Whether a new `GET /:prescriptionRefCode/summary` endpoint is needed** in the external prescription controller, or whether an existing endpoint can serve the AI. Justify your answer using what you found in step 1.
-   - The data contract: which `PrescriptionMedicine` fields the AI receives, and which are deliberately withheld (e.g., pricing — `priceIncludeVat`, `priceExcludeVat`)
-   - How the endpoint handles a prescription with no medicines, or a medicine with a `null` indication
+   - The data contract: which fields the AI receives — medicines (`name`, `indication`, `usage`, dosage fields) AND diagnosis (`diagnosis` text, `codeIcd10s[0].description`, `summary`). Which fields are deliberately withheld (pricing: `priceIncludeVat`, `priceExcludeVat`; patient identifiers).
+   - Note: `PrescriptionService.getPrescription()` does NOT fetch diagnosis — the endpoint will need to join through `AppointmentTelemed → MedicalCertificateHistory`. Design how this join happens.
+   - How the endpoint handles: a prescription with no medicines, a medicine with a `null` indication, or a prescription that has no linked medical certificate (uploaded prescriptions have no appointment).
    - A cost estimate per explanation (token counts for input + output)
-   - The failure modes (AI timeout, provider error, no medicines)
+   - The failure modes (AI timeout, provider error, no medicines, expired prescription)
 
 **You'll learn:**
 - How senior engineers de-risk work before coding.
@@ -170,30 +173,32 @@ Draw a data-flow diagram: HTTP request → Hono middleware chain → Effect runn
 - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/schema.ts`
 - `apps/spcs-api/src/utils/layer/index.ts` (to understand where `PrescriptionService` is wired in)
 
-**Context:** The internal prescription controller has rich endpoints for pharmacists and doctors. Here you add a customer-readable view on the external side: `GET /:prescriptionRefCode/summary`. The starting proposal is medicine names, indications, dosage, and prescription status, with no internal pricing or fulfillment workflow detail. **If your agreed design says something different, follow the design.**
+**Context:** The internal prescription controller has rich endpoints for pharmacists and doctors. Here you add a customer-readable view on the external side: `GET /:prescriptionRefCode/summary`. The response includes **medicines + the doctor's diagnosis context** (diagnosis text, principal ICD-10, clinical summary) so the AI has everything it needs. No pricing, no fulfillment workflow detail. **If your agreed design says something different, follow the design.**
 
 **Before you start:** this endpoint is a proposal. If your investigation shows that an existing endpoint already covers it, record that decision in your design. You can still build this one on your personal branch as practice, but don't open a PR that duplicates existing behaviour.
 
 **Task:**
 1. Add a `getPrescriptionSummaryForCustomer(prescriptionRefCode, customerId)` method to `PrescriptionService`. It must:
-   - Return only the data agreed in your design (no doctor notes, no fulfillment cost breakdown).
+   - Return medicines AND diagnosis context (via `AppointmentTelemed → medicalCertificateLatest`). Note: `PrescriptionService.getPrescription()` does not currently fetch the medical certificate — you will need to extend the query.
+   - Return only the data agreed in your design (no pricing, no fulfillment cost breakdown, no raw patient identifiers).
    - Return `Prescription.NotFoundError` if the prescription doesn't belong to this customer.
+   - For prescriptions without a linked appointment (uploaded prescriptions), return medicines only — the diagnosis context is unavailable.
 2. Add a `GET /:prescriptionRefCode/summary` route to the external controller. Follow the exact pattern of the existing endpoints: `validator('param', ...)`, auth check, `c.get('effect').run(program, { onSuccess, onFailure })`.
-3. Handle what you found in Challenge 1, such as a missing `indication`.
+3. Handle what you found in Challenge 1: a missing `indication`, a null `diagnosis`, a prescription with no medicines.
 4. If building it proves the design wrong, update the design doc and note why. If the change affects what the customer sees, check with the PM again.
 
 **You'll learn:**
-- How to add a method to an existing Effect service.
+- How to add a method to an existing Effect service and extend its Prisma query.
 - How to separate internal and external views of the same domain model.
 - The `createAppError` pattern for typed domain errors.
-- How authorization is applied per endpoint.
+- How to join across related models (prescription → appointment → medical certificate).
 - How to turn an agreed design into working code.
 
-**You'll walk away with:** a working API endpoint that matches a design you wrote.
+**You'll walk away with:** a working API endpoint that matches a design you wrote, and that the AI capstone will call.
 
-**How this levels you up:** This is the full loop — requirements → design → schema → service method → controller → authorization — in a production codebase. The prescription summary is also the data source for the AI capstone.
+**How this levels you up:** This is the full loop — requirements → design → schema → service method → controller → authorization — in a production codebase. The prescription summary (with diagnosis context) is the data source for the AI capstone.
 
-**Done when:** a customer can call the endpoint and get their prescription summary; a request for another customer's prescription gets a 403 or 404; and the response matches the design doc.
+**Done when:** a customer can call the endpoint and get their prescription summary with diagnosis context; a request for another customer's prescription gets a 404; an uploaded prescription returns medicines only without crashing; and the response matches the design doc.
 
 ---
 

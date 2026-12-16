@@ -15,39 +15,39 @@
     <span class="lesson-tag">Process</span>
     <span class="lesson-tag">Architecture</span>
     <span class="lesson-tag">Documentation</span>
-    <span class="lesson-time">~35 min</span>
+    <span class="lesson-time">~40 min</span>
   </div>
 
   <h1>Investigate Before You Build</h1>
-  <p><strong>How to read a codebase to find gaps — before writing a single line of new code.</strong></p>
+  <p><strong>How to read a codebase to find what already exists and what is missing — before writing a single line of new code.</strong></p>
   <p style="color:var(--muted); font-size:0.9rem;">
     Real files used in this lesson, all inside <code>kmc-spcs/</code>:
     <code>apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts</code>,
     <code>apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/controller.ts</code>,
     <code>apps/spcs-api/database/prisma/models/prescription.prisma</code>,
-    and <code>apps/customer-web/src/components/prescription/prescription-panel.tsx</code>.
+    <code>apps/spcs-api/database/prisma/models/medical-certificate.prisma</code>.
   </p>
 
   <!-- ============================================================ -->
   <div class="warmup" data-quiz>
     <h3>Warm-up: from earlier lessons</h3>
 
-    <div class="quiz-question" data-explain="The external prescription controller only has POST state-machine transitions (approve, not-pick, etc.). There is NO GET endpoint. Prescription data reaches the customer through the appointments controller (Lesson 6 / Challenge 0 architecture).">
-      <p>You open the external prescription controller. Every route starts with <code>api.post(…)</code>. What does the absence of <code>api.get(…)</code> tell you as an engineer?</p>
+    <div class="quiz-question" data-explain="In Prisma, String? means nullable — the value can be NULL in the database. Not every PrescriptionMedicine row will have an indication filled in.">
+      <p>In <code>prescription.prisma</code>, <code>indication String?</code> — what does the <code>?</code> mean?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">The GET routes are hidden inside the POST handlers for security</div>
-        <div class="quiz-option" data-correct="true">No code currently serves a customer reading their prescription here</div>
-        <div class="quiz-option" data-correct="false">GET routes live in a separate file not imported by this module</div>
+        <div class="quiz-option" data-correct="false">The field is computed at query time, not stored in the database</div>
+        <div class="quiz-option" data-correct="true">The field can be NULL — not every medicine row has this value</div>
+        <div class="quiz-option" data-correct="false">The field is deprecated and ignored by the application layer</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
 
-    <div class="quiz-question" data-explain="In Prisma, a field ending with ? is nullable — it can be NULL in the database (Lesson 10 Prisma preview). indication String? means some medicines have no indication text at all.">
-      <p>In <code>prescription.prisma</code>, you see <code>indication String?</code>. What does the <code>?</code> mean?</p>
+    <div class="quiz-question" data-explain="The external prescription controller has only POST state-machine transitions. There is no GET endpoint. Prescription reading happens through the appointments controller (GET /:appointmentId/result).">
+      <p>You open <code>prescription/controller.ts</code>. Every route is <code>api.post(…)</code>. What does the absence of <code>api.get(…)</code> mean?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">The field is optional in TypeScript but always stored in the database</div>
-        <div class="quiz-option" data-correct="true">The field can be NULL — not every medicine row has this value</div>
-        <div class="quiz-option" data-correct="false">The field is deprecated and will be removed in a future migration</div>
+        <div class="quiz-option" data-correct="false">GET routes are hidden inside the POST handlers for performance</div>
+        <div class="quiz-option" data-correct="false">GET routes live in a separate controller file imported elsewhere</div>
+        <div class="quiz-option" data-correct="true">No code currently serves a customer reading their prescription here</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
@@ -59,10 +59,7 @@
   <p>When a PM says "explain this prescription to the customer", two engineers hear different things:</p>
 
   <table class="rules">
-    <tr>
-      <th>Engineer A</th>
-      <th>Engineer B</th>
-    </tr>
+    <tr><th>Engineer A</th><th>Engineer B</th></tr>
     <tr>
       <td>Opens editor, writes a new service and endpoint. Discovers halfway through that the data is already being served elsewhere. Throws away two hours of work.</td>
       <td>Opens the files first. Spends 30 minutes tracing what already exists. Finds the gap. Writes a one-page doc. Builds exactly what's needed in one shot.</td>
@@ -73,56 +70,53 @@
     <strong>The core skill:</strong> Finding what is <em>missing</em> is just as important as knowing what is there. You can only find the gap once you understand what already exists.
   </div>
 
-  <p>Senior engineers do this instinctively. They look before they leap. This lesson walks through that investigation on the real SPCS repo.</p>
-
   <!-- ============================================================ -->
-  <h2>2. The Five Questions — Answered</h2>
+  <h2>2. The Six Investigation Findings</h2>
 
-  <p>Challenge 1 gives you five investigation questions. Here are the real answers, based on a read of the actual files. Open each file as you read to verify.</p>
+  <p>Open each file as you read to verify every claim yourself.</p>
 
-  <!-- ---- Q1 ---- -->
-  <h3>Q1: What does the external prescription controller contain?</h3>
+  <!-- ---- Finding 1 ---- -->
+  <h3>Finding 1 — The external prescription controller has only write endpoints</h3>
 
   <p>File: <code>apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts</code></p>
 
-  <p>It has <strong>seven POST endpoints</strong> — all state-machine transitions the customer triggers:</p>
+  <p>Seven <code>POST</code> routes — all state-machine transitions the customer triggers:</p>
 
   <table class="self-assess">
     <thead><tr><th>Endpoint</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td><code>POST /:refCode/not-pick</code></td><td>Customer declines pickup</td></tr>
-      <tr><td><code>POST /:refCode/select-address</code></td><td>Customer chooses pharmacy or delivery address</td></tr>
+      <tr><td><code>POST /:refCode/select-address</code></td><td>Customer chooses pharmacy or delivery</td></tr>
       <tr><td><code>POST /:refCode/approve</code></td><td>Customer approves all medicines</td></tr>
       <tr><td><code>POST /:refCode/partial-approve</code></td><td>Customer approves some medicines</td></tr>
       <tr><td><code>POST /:refCode/confirm-receipt</code></td><td>Customer confirms in-store pickup</td></tr>
       <tr><td><code>POST /:refCode/confirm-delivery-receipt</code></td><td>Customer confirms delivery</td></tr>
-      <tr><td><code>POST /:refCode/expired-payment</code></td><td>Customer pays for an expired prescription</td></tr>
+      <tr><td><code>POST /:refCode/expired-payment</code></td><td>Customer pays for expired prescription</td></tr>
     </tbody>
   </table>
 
   <div class="callout warn">
-    <strong>The gap:</strong> There is no <code>GET</code> endpoint. A customer cannot call this controller to <em>read</em> their prescription. These endpoints are for <em>acting</em>, not <em>reading</em>.
+    <strong>The gap:</strong> No <code>GET</code> endpoint exists. A customer cannot call this controller to <em>read</em> their prescription. These endpoints are for <em>acting</em>, not <em>reading</em>.
   </div>
 
-  <!-- ---- Q2 ---- -->
-  <h3>Q2: Where does prescription data actually reach the customer today?</h3>
+  <!-- ---- Finding 2 ---- -->
+  <h3>Finding 2 — Prescription data already reaches customers through the appointments controller</h3>
 
   <p>File: <code>apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/controller.ts</code></p>
 
-  <p>The <code>GET /:appointmentId/result</code> endpoint returns the prescription as part of an appointment result. The <code>drugs</code> array in the response already includes every medicine field a customer could need:</p>
+  <p><code>GET /:appointmentId/result</code> returns a full prescription inside the appointment result. The <code>drugs</code> array already includes every medicine field a customer or AI could need:</p>
 
-<pre><code>// appointments/schema.ts — what GET /:appointmentId/result already returns
+<pre><code>// appointments/schema.ts — drugs array inside GET /:appointmentId/result
 drugs: z.array(z.object({
-  id, name, generics, registrationNumber,
-  presentationName, presentationQuantity, presentationUnit,
-  pricePerPresentation, amount, priceIncludeVat, priceExcludeVat,
+  id, name, generics,
+  presentationName, amount, priceIncludeVat, priceExcludeVat,
 
-  indication: z.string().nullable(),       // ← Thai: ข้อบ่งใช้
-  usage: z.string().nullable(),            // ← วิธีการใช้ยา
-  usagePerTime: z.string().nullable(),     // ← ปริมาณต่อครั้ง
+  indication: z.string().nullable(),       // ข้อบ่งใช้
+  usage: z.string().nullable(),            // วิธีการใช้ยา
+  usagePerTime: z.string().nullable(),     // ปริมาณต่อครั้ง
   usageUnit: z.string().nullable(),
-  usagePeriod: z.string().nullable(),      // ← มื้ออาหาร
-  usageFrequency: z.string().nullable(),   // ← ความถี่ต่อวัน
+  usagePeriod: z.string().nullable(),      // มื้ออาหาร
+  usageFrequency: z.string().nullable(),   // ความถี่ต่อวัน
 
   routineMorning: boolean,
   routineNoon: boolean,
@@ -134,16 +128,41 @@ drugs: z.array(z.object({
   otherSuggestion: z.string().nullable(),
 }))</code></pre>
 
-  <p>So the customer <em>already</em> sees: medicine name, indication, full dosage, cautions, and routine times — but only as part of an appointment result. They must know the <code>appointmentId</code>.</p>
+  <p>But it requires an <code>appointmentId</code>. The AI feature needs data by <code>prescriptionRefCode</code> — that read path does not exist yet.</p>
 
-  <!-- ---- Q3 ---- -->
-  <h3>Q3: Is <code>indication</code> always populated?</h3>
+  <!-- ---- Finding 3 (NEW) ---- -->
+  <h3>Finding 3 — The doctor's diagnosis is <em>also</em> already returned to customers</h3>
+
+  <p>In the same <code>GET /:appointmentId/result</code> response, inside <code>telemed.medicalCertificateLatest</code>:</p>
+
+<pre><code>medicalCertificateLatest: {
+  chiefComplaint: string,     // อาการสำคัญ — patient-reported before the visit
+  presentIllness: string,     // อาการปัจจุบัน
+  diagnosis: string,          // การวินิจฉัย — DOCTOR's written diagnosis (post-consultation)
+  summary: string,            // สรุปคำปรึกษา — doctor's clinical reasoning
+
+  codeIcd10s: Array<{
+    id: string,
+    code: string,             // e.g. "J11"
+    description: string,      // e.g. "Influenza, virus not identified"
+    sortOrder: number,        // 0 = principal diagnosis, 1+ = secondary
+  }>,
+}</code></pre>
+
+  <div class="callout tip">
+    <strong>Key distinction:</strong> <code>chiefComplaint</code> is what the <em>patient</em> typed before the appointment. <code>diagnosis</code> is what the <em>doctor</em> wrote after. The AI should use <code>diagnosis</code> and <code>codeIcd10s</code> — not <code>chiefComplaint</code>.
+  </div>
+
+  <p>The customer UI shows <code>diagnosis</code> as plain text, but <strong>the ICD-10 codes are never rendered</strong> — they're in the API response but the frontend ignores them. The AI explanation can use them.</p>
+
+  <!-- ---- Finding 4 ---- -->
+  <h3>Finding 4 — Nine medicine description fields are nullable</h3>
 
   <p>File: <code>apps/spcs-api/database/prisma/models/prescription.prisma</code></p>
 
 <pre><code>model PrescriptionMedicine {
-  indication      String?   /// ข้อบ่งใช้          ← nullable
-  usage           String?   /// วิธีการใช้ยา        ← nullable
+  indication      String?   // ข้อบ่งใช้          ← nullable
+  usage           String?   // วิธีการใช้ยา        ← nullable
   usagePerTime    String?                           ← nullable
   usageUnit       String?                           ← nullable
   usagePeriod     String?                           ← nullable
@@ -153,128 +172,101 @@ drugs: z.array(z.object({
   otherSuggestion         String?                   ← nullable
 }</code></pre>
 
-  <p>All nine descriptive fields are <strong>nullable</strong>. A pharmacist filling in a prescription may leave any of them blank. For the AI explanation, this means: the AI might receive a medicine with only a <code>name</code> and no indication. The endpoint (and the AI prompt) must handle <code>null</code> gracefully.</p>
+  <p>A pharmacist may leave any of these blank. The endpoint and AI prompt must handle <code>null</code> without crashing — and without hallucinating a value that isn't there.</p>
 
-  <!-- ---- Q4 ---- -->
-  <h3>Q4: Where is <code>prescription_valid_until_at()</code> defined, and what does it do?</h3>
+  <!-- ---- Finding 5 ---- -->
+  <h3>Finding 5 — Prescriptions expire after 24 hours</h3>
 
   <p>File: <code>apps/spcs-api/database/prisma/migrations/20260715194316_revamp_prescription/migration.sql</code></p>
 
 <pre><code>CREATE OR REPLACE FUNCTION prescription_valid_until_at()
-RETURNS TIMESTAMP(3)
-LANGUAGE plpgsql
-AS $$
+RETURNS TIMESTAMP(3) LANGUAGE plpgsql AS $$
 BEGIN
   RETURN now() + INTERVAL '1 day';
-END;
-$$;</code></pre>
+END; $$;</code></pre>
 
-  <p>It returns <strong>now + 24 hours</strong>. Every new prescription is valid for one day from creation. Because it's a Postgres function called at insert time (<code>@default(dbgenerated(…))</code>), you don't set it in code — the database calculates it automatically.</p>
+  <p>Every new prescription expires 24 hours after creation. For the AI explanation, an expired prescription's medicines still make sense to explain — but the endpoint could include <code>validUntilAt</code> so the UI can warn the customer.</p>
 
-  <div class="callout tip">
-    <strong>Why this matters for the AI feature:</strong> The AI explanation endpoint should probably also return or check <code>validUntilAt</code>. Explaining medicines for an expired prescription is confusing — the customer can't act on it. That's a failure mode to include in your technical design.
-  </div>
+  <!-- ---- Finding 6 (NEW) ---- -->
+  <h3>Finding 6 — Uploaded prescriptions have no appointment, so no diagnosis</h3>
 
-  <!-- ---- Q5 ---- -->
-  <h3>Q5: Does any external endpoint serve prescription detail by <code>refCode</code>?</h3>
+  <p>File: <code>apps/spcs-api/database/prisma/models/prescription.prisma</code></p>
 
-  <p>No. The only external read path is <code>GET /:appointmentId/result</code> in the <em>appointments</em> controller — which requires knowing an <code>appointmentId</code>, not a <code>prescriptionRefCode</code>.</p>
+<pre><code>model Prescription {
+  appointmentTelemedId String?   // ← nullable
+  appointmentTelemed   AppointmentTelemed?
 
-  <p>This is <strong>the gap Challenge 2 fills</strong>: add a <code>GET /:prescriptionRefCode/summary</code> endpoint to the external prescription controller. The AI feature calls it by <code>refCode</code> without needing the original appointment context.</p>
+  uploadPrescriptionRequestId String?   // ← nullable
+  uploadPrescriptionRequest   UploadPrescriptionRequest?
+}</code></pre>
+
+  <p>A prescription is linked to <em>either</em> an appointment <em>or</em> an uploaded prescription request — never both, and either can be absent. If there is no appointment, there is no <code>MedicalCertificateHistory</code> and therefore no diagnosis context. The summary endpoint must handle this gracefully: return medicines only, without crashing.</p>
 
   <!-- ============================================================ -->
   <h2>3. The Gap Visualised</h2>
 
-<pre><code>Customer today:
-  browser → GET /:appointmentId/result  →  returns prescription + all medicines
-  (needs appointmentId — only works from the appointment screen)
+<pre><code>What exists today:
+  GET /:appointmentId/result  →  returns medicines + diagnosis + ICD-10
+  (requires knowing appointmentId — only works from the appointment screen)
 
-AI feature needs:
-  browser → GET /:prescriptionRefCode/summary  →  returns medicines for AI
-  (needs refCode — works from anywhere, by prescription alone)
+What the AI feature needs:
+  GET /:prescriptionRefCode/summary  →  returns medicines + diagnosis for AI
+  (by refCode — works standalone, without the original appointment context)
 
 The external prescription controller has:
   POST /:refCode/approve
   POST /:refCode/not-pick
   ... (7 write-only endpoints)
-  GET  /:refCode/summary  ← DOES NOT EXIST YET — this is what you build in Challenge 2</code></pre>
+  GET  /:refCode/summary  ← DOES NOT EXIST YET — this is what Challenge 2 builds
+
+What the new endpoint needs to fetch (prescription service alone is not enough):
+  Prescription
+    └─ medicineListHistoryLatest.medicines[]   ← medicines + indication + dosage
+    └─ appointmentTelemed                      ← might be null (uploaded prescriptions)
+         └─ medicalCertificateLatest
+              └─ diagnosis, summary, codeIcd10s[]  ← doctor's diagnosis context</code></pre>
 
   <!-- ============================================================ -->
-  <h2>4. What You Write: PM Brief vs Technical Design</h2>
+  <h2>4. The Data Contract</h2>
 
-  <p>Challenge 1 produces two documents. They are written for different readers.</p>
+  <p>When you write your technical design, the data contract defines exactly which fields go to the AI and which are withheld. Here is the starting point from the investigation:</p>
+
+  <table class="rules">
+    <tr><th>Field</th><th>Source</th><th>Send to AI?</th><th>Reason</th></tr>
+    <tr><td><code>name</code>, <code>generics</code></td><td>PrescriptionMedicine</td><td>✅ Yes</td><td>Core — AI needs to name the medicine</td></tr>
+    <tr><td><code>indication</code>, <code>usage</code>, <code>usagePerTime</code>, dosage fields</td><td>PrescriptionMedicine</td><td>✅ Yes (handle null)</td><td>AI uses these to explain how to take each medicine</td></tr>
+    <tr><td><code>otherCaution</code>, <code>otherMedicineSuggestion</code></td><td>PrescriptionMedicine</td><td>✅ Yes (handle null)</td><td>AI includes cautions in the explanation</td></tr>
+    <tr><td><code>priceIncludeVat</code>, <code>priceExcludeVat</code></td><td>PrescriptionMedicine</td><td>❌ No</td><td>Pricing is irrelevant and leaks financial data to the AI provider</td></tr>
+    <tr><td><code>diagnosis</code>, <code>summary</code></td><td>MedicalCertificateHistory</td><td>✅ Yes (handle null)</td><td>AI connects medicines to the diagnosed condition</td></tr>
+    <tr><td><code>codeIcd10s[0].description</code></td><td>MedicalCertificateHistory</td><td>✅ Yes (principal only)</td><td>Structured diagnosis label — more reliable than free-text</td></tr>
+    <tr><td><code>chiefComplaint</code>, <code>presentIllness</code></td><td>MedicalCertificateHistory</td><td>⚠️ Decide</td><td>Patient-reported — lower reliability; discuss with PM</td></tr>
+    <tr><td>Customer name, <code>citizenId</code>, HN</td><td>Customer model</td><td>❌ No</td><td>Personal identifiers — data minimisation + PDPA</td></tr>
+  </table>
+
+  <!-- ============================================================ -->
+  <h2>5. PM Brief vs Technical Design</h2>
 
   <table class="rules">
     <tr>
-      <th>Document</th>
-      <th>Audience</th>
-      <th>Language</th>
-      <th>Contains</th>
+      <th>Document</th><th>Audience</th><th>Language</th><th>Contains</th>
     </tr>
     <tr>
       <td><strong>PM Brief</strong></td>
-      <td>Product Manager, stakeholders, legal</td>
+      <td>PM, stakeholders, legal</td>
       <td>Plain Thai/English — zero code, zero library names</td>
       <td>Customer problem, what they will see, goals, non-goals, risks, open legal questions</td>
     </tr>
     <tr>
       <td><strong>Technical Design</strong></td>
-      <td>Engineers on the team</td>
+      <td>Engineers</td>
       <td>Code names, field names, service names are fine</td>
-      <td>Data-flow diagram, exact API contract (which fields), failure modes, cost estimate</td>
+      <td>Data-flow diagram, exact API contract, failure modes, cost estimate</td>
     </tr>
   </table>
 
   <div class="callout">
-    <strong>Quick check:</strong> If your PM brief says "we will add a GET endpoint using PrescriptionService" — it's wrong. That's engineer language. Try: "customers can tap 'explain' on any prescription and see plain-language medicine notes."
+    <strong>Quick check:</strong> If your PM brief says "we will add a GET endpoint using PrescriptionService and join MedicalCertificateHistory" — it's wrong. That's engineer language. Try: "customers tap 'Explain' and see a plain-language summary of why the doctor prescribed these medicines and how to take them."
   </div>
-
-  <h3>PM Brief template (one page)</h3>
-
-<pre><code>## "Explain my prescription" — Product Brief
-
-### The problem
-Customers receive a digital prescription after a doctor visit.
-The medicine names are technical. Many don't know what each medicine is for,
-the correct dose, or what to watch out for. They either guess, or call the clinic.
-
-### Who is this for?
-Customers only. Doctors and pharmacists don't need this — they already know.
-
-### What the customer will see
-After tapping any approved prescription, a new "Explain" button appears.
-Tapping it streams a plain-language summary: what each medicine treats,
-how to take it, and when to call a doctor. The summary appears word by word
-(like a chat assistant) and can be stopped at any time.
-
-### Goals
-- Help customers understand their own prescription safely
-- Reduce "what is this medicine?" questions to the clinic
-
-### Non-goals
-- Never diagnose a new condition
-- Never suggest changing a dose
-- Covers only medicines already listed in the prescription
-
-### Risks
-- An explanation could be wrong. Add: "Always confirm with your pharmacist."
-- Not all medicines have indication text in the system (can be blank).
-  The AI must handle this gracefully.
-
-### Open questions (for PM and legal)
-- Does PDPA require consent before medicine names leave our servers?
-- If the prescription is expired, should the button be disabled?
-- Should explanations be stored? For how long? Can the customer delete them?</code></pre>
-
-  <h3>Technical design essentials</h3>
-
-  <p>Your technical design needs four things above all else:</p>
-  <ol>
-    <li><strong>Data-flow diagram</strong> — every hop from Postgres to browser</li>
-    <li><strong>Data contract</strong> — which <code>PrescriptionMedicine</code> fields go to the AI, which are withheld (pricing should NOT go to the AI)</li>
-    <li><strong>Failure modes</strong> — expired prescription, null indication, AI timeout, no medicines</li>
-    <li><strong>Cost estimate</strong> — count the tokens for a typical prescription (name × N medicines + indication × N + system prompt) and multiply by the provider's rate per 1K tokens</li>
-  </ol>
 
   <!-- ============================================================ -->
   <h2>Quiz</h2>
@@ -282,61 +274,61 @@ how to take it, and when to call a doctor. The summary appears word by word
   <div class="quiz" data-quiz>
 
     <div class="quiz-question"
-         data-explain="The external prescription controller has seven POST state-machine endpoints and NO GET endpoint at all. Prescription reading happens through appointments/controller.ts (GET /:appointmentId/result).">
+         data-explain="The external prescription controller has seven POST state-machine endpoints and NO GET endpoint. Prescription reading — including medicines and diagnosis — happens through appointments/controller.ts (GET /:appointmentId/result).">
       <p>What type of HTTP endpoints does the external prescription controller contain?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">Seven GET endpoints — one per prescription status type</div>
+        <div class="quiz-option" data-correct="false">Seven GET read endpoints — one per prescription status stage</div>
         <div class="quiz-option" data-correct="false">A mix: three GET read endpoints and four POST mutations</div>
-        <div class="quiz-option" data-correct="true">Seven POST state-machine transitions — no GET endpoints</div>
+        <div class="quiz-option" data-correct="true">Seven POST state-machine transitions — no GET endpoints at all</div>
         <div class="quiz-option" data-correct="false">One GET list and one GET detail, plus five POST actions</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
 
     <div class="quiz-question"
-         data-explain="GET /:appointmentId/result in appointments/controller.ts already returns name, indication, dosage, cautions, routine times and pricing. The gap is that it requires appointmentId — there is no standalone GET by refCode.">
-      <p>Which endpoint already returns medicine indication and dosage to a customer today?</p>
+         data-explain="GET /:appointmentId/result already returns both medicines (drugs[]) AND the doctor's diagnosis (medicalCertificateLatest.diagnosis + codeIcd10s). The gap is that it requires appointmentId — there is no standalone GET by refCode.">
+      <p>Which data does <code>GET /:appointmentId/result</code> already return to customers?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">POST /:refCode/approve in the external prescription controller</div>
-        <div class="quiz-option" data-correct="true">GET /:appointmentId/result in the external appointments controller</div>
-        <div class="quiz-option" data-correct="false">GET /:refCode/detail in the external prescription controller</div>
-        <div class="quiz-option" data-correct="false">GET /:prescriptionId/medicines in PrescriptionService directly</div>
+        <div class="quiz-option" data-correct="false">Medicines only — diagnosis is restricted to internal staff endpoints</div>
+        <div class="quiz-option" data-correct="false">Diagnosis only — medicines need a separate prescription endpoint</div>
+        <div class="quiz-option" data-correct="true">Both medicines and doctor's diagnosis including ICD-10 codes</div>
+        <div class="quiz-option" data-correct="false">Status and refCode only — full data requires explicit customer consent</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
 
     <div class="quiz-question"
-         data-explain="prescription_valid_until_at() is a Postgres function in a migration SQL file. It returns now() + INTERVAL '1 day'. It runs at INSERT time via @default(dbgenerated(...)) so the database calculates it automatically.">
-      <p>What does <code>prescription_valid_until_at()</code> return, and where is it defined?</p>
+         data-explain="chiefComplaint on AppointmentTelemed is what the patient typed BEFORE the visit. MedicalCertificateHistory.diagnosis is what the DOCTOR wrote AFTER the consultation. The AI should use the doctor's diagnosis.">
+      <p>Which field contains the <em>doctor's</em> diagnosis, not the patient's self-reported complaint?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">30 days after creation; defined in PrescriptionService.ts</div>
-        <div class="quiz-option" data-correct="false">A null timestamp until the pharmacist approves; defined in schema.prisma</div>
-        <div class="quiz-option" data-correct="true">now() + 1 day; defined in a Prisma migration SQL file</div>
-        <div class="quiz-option" data-correct="false">A configurable TTL from env.ts; defined in utils/prescription.ts</div>
+        <div class="quiz-option" data-correct="false">AppointmentTelemed.chiefComplaint — entered at consultation start</div>
+        <div class="quiz-option" data-correct="true">MedicalCertificateHistory.diagnosis — recorded by doctor post-visit</div>
+        <div class="quiz-option" data-correct="false">PrescriptionMedicine.indication — the medicine's purpose field</div>
+        <div class="quiz-option" data-correct="false">Prescription.refCode — the unique reference for this e-prescription</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
 
     <div class="quiz-question"
-         data-explain="A PM brief uses plain language for a non-engineer reader. Code terms like PrescriptionService, GET endpoint, and Context.Service are engineer language — none of them belong in a PM brief.">
-      <p>Which sentence belongs in a <strong>PM brief</strong>, not a technical design?</p>
+         data-explain="Uploaded prescriptions have appointmentTelemedId as null — there is no appointment, so no MedicalCertificateHistory and no diagnosis context. The endpoint must handle this by returning medicines only without crashing.">
+      <p>An uploaded prescription has no linked appointment. What does this mean for the summary endpoint?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">We add getPrescriptionSummary() to PrescriptionService, wired via DomainServiceLayer2</div>
-        <div class="quiz-option" data-correct="false">The GET endpoint returns indication, usage and otherCaution, omitting priceIncludeVat</div>
-        <div class="quiz-option" data-correct="true">Customers tap "Explain" and see plain-language notes on each medicine — no medical jargon</div>
-        <div class="quiz-option" data-correct="false">The R channel of the Effect program must satisfy AppServices to compile correctly</div>
+        <div class="quiz-option" data-correct="false">The endpoint should refuse the request with a 404 error response</div>
+        <div class="quiz-option" data-correct="false">The endpoint should call a fallback ICD-10 lookup to infer a diagnosis</div>
+        <div class="quiz-option" data-correct="true">The endpoint returns medicines only — no diagnosis context is available</div>
+        <div class="quiz-option" data-correct="false">The endpoint should copy chiefComplaint from the upload request form</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
 
     <div class="quiz-question"
-         data-explain="Sending pricing data (priceIncludeVat, priceExcludeVat) to the AI provider is a data minimisation concern. The AI doesn't need price to explain a medicine — and sending it leaks financial data unnecessarily.">
-      <p>Which <code>PrescriptionMedicine</code> fields should <strong>not</strong> be sent to the AI provider?</p>
+         data-explain="Pricing (priceIncludeVat, priceExcludeVat) is irrelevant to explaining a medicine and would leak financial data to the AI provider unnecessarily. Data minimisation means only sending what the AI actually needs.">
+      <p>Which fields should be withheld from the AI provider for data minimisation?</p>
       <div class="quiz-options">
-        <div class="quiz-option" data-correct="false">indication and usage — they contain clinical data the AI might misread</div>
-        <div class="quiz-option" data-correct="false">routineMorning and routineNoon — they are boolean flags not text</div>
+        <div class="quiz-option" data-correct="false">indication and usage — clinical terms the AI might misinterpret</div>
+        <div class="quiz-option" data-correct="false">codeIcd10s — ICD-10 codes are too technical for a language model</div>
         <div class="quiz-option" data-correct="true">priceIncludeVat and priceExcludeVat — pricing is irrelevant and leaks financial data</div>
-        <div class="quiz-option" data-correct="false">name and generics — the AI already knows medicines from its training data</div>
+        <div class="quiz-option" data-correct="false">routineMorning and routineNoon — boolean flags add no useful context</div>
       </div>
       <div class="quiz-feedback"></div>
     </div>
@@ -350,26 +342,26 @@ how to take it, and when to call a doctor. The summary appears word by word
   <div class="recall"
        data-answers="appointments"
        data-explain="It's GET /:appointmentId/result in the external *appointments* controller — not the prescription controller. The prescription controller only has POST state-machine transitions.">
-    <label>Which external controller contains the endpoint that already returns medicine data to a customer? (one word)</label>
+    <label>Which external controller contains the endpoint that already returns medicine and diagnosis data to customers? (one word)</label>
     <input type="text" placeholder="controller name">
     <button>Check</button>
     <div class="recall-feedback"></div>
   </div>
 
   <div class="recall"
-       data-answers="null|nullable|String?"
-       data-explain="indication String? in prescription.prisma — the ? marks it nullable. Some PrescriptionMedicine rows have no indication text at all.">
-    <label>What is the Prisma type of <code>PrescriptionMedicine.indication</code>, and what does that mean for the AI?</label>
-    <input type="text" placeholder="Prisma type or what it means">
+       data-answers="0|sortOrder 0|sort order 0|sortorder 0"
+       data-explain="codeIcd10s is an array ordered by sortOrder. Index 0 (sortOrder: 0) is the principal (main) diagnosis. Secondary diagnoses have sortOrder 1, 2, etc.">
+    <label>In <code>codeIcd10s[]</code>, which <code>sortOrder</code> value marks the <strong>principal</strong> diagnosis?</label>
+    <input type="text" placeholder="number">
     <button>Check</button>
     <div class="recall-feedback"></div>
   </div>
 
   <div class="recall"
-       data-answers="1 day|one day|now plus one day|now() + 1 day"
-       data-explain="prescription_valid_until_at() returns now() + INTERVAL '1 day'. Prescriptions expire 24 hours after creation.">
-    <label>How long is a prescription valid for, according to <code>prescription_valid_until_at()</code>?</label>
-    <input type="text" placeholder="duration">
+       data-answers="null|nullable|no appointment|uploaded|no diagnosis"
+       data-explain="Uploaded prescriptions have appointmentTelemedId: null — no appointment, no MedicalCertificateHistory, no diagnosis. The endpoint must return medicines only for these.">
+    <label>Why can't the AI explanation include diagnosis context for an uploaded prescription?</label>
+    <input type="text" placeholder="one word or short phrase">
     <button>Check</button>
     <div class="recall-feedback"></div>
   </div>
@@ -377,31 +369,31 @@ how to take it, and when to call a doctor. The summary appears word by word
   <!-- ============================================================ -->
   <h2>Your Turn</h2>
 
-  <p>Open the files listed at the top of this lesson in VS Code. For each one, verify one fact from this lesson yourself — don't take my word for it:</p>
+  <p>Open the files in VS Code and verify these findings yourself — don't take my word for it:</p>
 
   <ol>
-    <li>Open <code>prescription/controller.ts</code>. Count the routes. Are any of them <code>api.get(…)</code>?</li>
-    <li>Open <code>appointments/schema.ts</code>. Find the <code>drugs</code> array in the response schema. Is <code>indication</code> <code>.nullable()</code> in the Zod schema?</li>
-    <li>Open <code>prescription.prisma</code>. Find <code>PrescriptionMedicine</code>. How many fields end with <code>?</code>?</li>
-    <li>Run <code>grep -r "prescription_valid_until_at" apps/spcs-api/database/prisma/migrations/</code> in a terminal to find the migration file. Open it. Read the function body.</li>
+    <li>Open <code>prescription/controller.ts</code>. Count the routes. Are any <code>api.get(…)</code>?</li>
+    <li>Open <code>appointments/schema.ts</code>. Find <code>medicalCertificateLatest</code>. Is <code>diagnosis</code> required or nullable? What does <code>codeIcd10s</code> look like?</li>
+    <li>Open <code>medical-certificate.prisma</code>. Find <code>MedicalCertificateHistory</code>. Which fields are <code>String?</code> (nullable) and which are <code>String</code> (required)?</li>
+    <li>Open <code>prescription.prisma</code>. Find <code>appointmentTelemedId</code>. Is it nullable?</li>
   </ol>
 
   <div class="callout tip">
-    <strong>Then write your findings.</strong> Open a new markdown file and answer the five investigation questions from Challenge 1 in your own words. That document is the first step toward the PM brief.
+    <strong>Then write your findings.</strong> Open a new markdown file and answer the six investigation questions from Challenge 1 in your own words. That document is the first step toward the PM brief.
   </div>
 
   <!-- ============================================================ -->
   <div class="callout">
     <strong>Primary source:</strong>
-    <a href="https://www.industriallogic.com/blog/evolutionary-design/" target="_blank">Industrial Logic — Evolutionary Design</a>.
-    The key idea: discovering what already exists before writing new code is not laziness — it is engineering. The investigation IS the work.
+    <a href="https://martinfowler.com/articles/designDead.html" target="_blank">Martin Fowler — Is Design Dead?</a>
+    The core idea: understanding what already exists before writing new code is not laziness — the investigation IS the design work.
   </div>
 
   <div class="ask-me">
     <strong>Questions?</strong> Ask your teacher (Claude Code).
-    Good follow-ups: <em>"What fields should I include in the data contract for the technical design?"</em>
-    Or: <em>"How do I estimate token cost for the AI explanation?"</em>
+    Good follow-ups: <em>"How do I join through AppointmentTelemed to get the medical certificate in a Prisma query?"</em>
     Or: <em>"What is data minimisation and why does it matter for PDPA?"</em>
+    Or: <em>"How should the AI prompt use diagnosis + ICD-10 together?"</em>
   </div>
 
   <div class="lesson-nav">
