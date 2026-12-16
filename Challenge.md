@@ -113,42 +113,49 @@ Draw a data-flow diagram: HTTP request → Hono middleware chain → Effect runn
 **Where:**
 - Two markdown files in your notes: a PM brief and a technical design. Optionally share them with the team.
 - Read only, no production code yet:
-  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts`
-  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/schema.ts`
-  - `apps/spcs-api/database/prisma/models/prescription.prisma`
-  - `apps/customer-web/src/components/prescription/prescription-panel.tsx` (what the customer sees today)
+  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/controller.ts` — where customer prescription data is actually served today
+  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/appointments/schema.ts` — the response schema: what fields reach the customer
+  - `apps/spcs-api/src/api/v1/external/providers/[providerSlug]/prescription/controller.ts` — the external prescription controller (read it and notice what is NOT there)
+  - `apps/spcs-api/database/prisma/models/prescription.prisma` — the `PrescriptionMedicine` model
+  - `apps/customer-web/src/routes/_app/_authed/user/examination-results/$appointmentId.index.tsx` — the route that renders the prescription panel
+  - `apps/customer-web/src/components/prescription/prescription-panel.tsx` — the UI component
 
 **Context:** What a customer sees is a product decision, so agree on it before you build it. But a doc written without reading the code is guesswork, so investigate first.
 
 **Task:**
 1. **Investigate** and write down your findings:
-   - What can a customer already see about their prescription? Trace back from the `customer-web` screen to its endpoint, because it may not be in the prescription controller. What is missing?
-   - `PrescriptionMedicine` has an `indication` field. Is it always populated, or can it be `null`? What does that mean for the AI explanation?
-   - The prescription `validUntilAt` is set by a Postgres function `prescription_valid_until_at()`. Where is that function defined, and what does it do?
+   - Open `prescription/controller.ts` and list every route in it. What HTTP methods do they use? Is there any `GET` endpoint? What does that mean for a customer trying to read their prescription by `refCode` today?
+   - The prescription data the customer currently sees comes from an **appointment result endpoint**, not the prescription controller. Find that `GET /:appointmentId/result` endpoint in `appointments/controller.ts`. Trace the response schema in `appointments/schema.ts` to find the `drugs` array. Which `PrescriptionMedicine` fields does the customer already receive (name, indication, usage, dosage, pricing)?
+   - `PrescriptionMedicine` has an `indication String?` field (the Thai: ข้อบ่งใช้). Is it always populated, or can it be `null`? Find two or three other nullable medicine fields in `prescription.prisma`. What does this mean for an AI that tries to explain the prescription?
+   - The prescription `validUntilAt` is set by a Postgres function `prescription_valid_until_at()`. Search the repo for where this function is defined (hint: look inside `database/prisma/migrations/`). What does it return?
+   - A customer can only access their prescription today through an appointment (`/:appointmentId/result`). The AI feature needs to fetch data by `prescriptionRefCode` on its own. Does any external endpoint currently serve prescription detail by `refCode`? What does that imply for Challenge 2?
+
 2. **Write a one-page PM brief** for "Explain my prescription", in plain language with no code or library names:
    - The customer problem, and who the feature is for (customer only, or also doctor?)
    - What the customer will see, including the prescription summary (Challenge 2) and the AI explanation
    - Goals and non-goals ("never diagnoses", "explains medicines already prescribed" only)
    - Risks, and anything from your investigation that affects scope
    - Open questions for the PM and legal (e.g., does PDPA require consent before sending medicine names to a third party?)
+
 3. **Get feedback** from the PM, or from a teammate playing the PM. Update the brief and record what was decided.
+
 4. **Write a 1–2 page technical design** based on the agreed brief:
    - A data-flow diagram covering every layer (Postgres → Prisma → Effect → Hono → SSE → React)
-   - Whether a new summary endpoint is needed, or an existing one can be reused, and why
-   - The data contract: which fields the customer gets, and which are deliberately left out
-   - Exactly which `PrescriptionMedicine` fields leave the system to the AI provider
+   - **Whether a new `GET /:prescriptionRefCode/summary` endpoint is needed** in the external prescription controller, or whether an existing endpoint can serve the AI. Justify your answer using what you found in step 1.
+   - The data contract: which `PrescriptionMedicine` fields the AI receives, and which are deliberately withheld (e.g., pricing — `priceIncludeVat`, `priceExcludeVat`)
+   - How the endpoint handles a prescription with no medicines, or a medicine with a `null` indication
    - A cost estimate per explanation (token counts for input + output)
-   - The failure modes (AI timeout, provider error, customer has no medicines)
+   - The failure modes (AI timeout, provider error, no medicines)
 
 **You'll learn:**
 - How senior engineers de-risk work before coding.
 - How to write for two audiences: a PM cares about customers, scope and risk; engineers need the technical detail.
-- How to estimate token cost.
+- How to read a codebase to find what is there vs. what is missing.
 - How to state assumptions explicitly, and find the questions that only the PM, legal, or the team can answer.
 
 **You'll walk away with:** your findings, a PM brief, and a technical design that the team can review.
 
-**How this levels you up:** It turns unknown unknowns into a written list of known unknowns, and gives you practice turning requirements into a technical plan.
+**How this levels you up:** It turns unknown unknowns into a written list of known unknowns, and gives you practice turning requirements into a technical plan. Spotting "there is no GET here" is a real skill — most bugs come from assuming something exists that doesn't.
 
 **Done when:** a non-engineer can read the brief and explain the feature back to you, an engineer can read the design and explain the data flow back to you, and the scope of the summary endpoint is agreed.
 
